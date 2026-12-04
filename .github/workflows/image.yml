@@ -155,7 +155,9 @@ jobs:
           fi
           # Authentication and registry failures must not be treated as a missing tag.
           if ! node .github/workflows/missing-tag.mjs "$probe"; then
-            printf 'Could not confirm that the tag is absent.\n' >&2
+            printf 'Could not confirm that the tag is absent. skopeo said:\n' >&2
+            # Show the registry error so the matcher can be fixed; mask anything token-like.
+            head -c 4000 "$probe" | sed -E 's/(Bearer|Basic|token=|password=)[^ "]*/\1***/Ig' >&2
             exit 1
           fi
           skopeo copy --preserve-digests --dest-authfile "$authfile" \
