@@ -1,0 +1,18 @@
+{
+  "exitCode": 1,
+  "stdout": {
+    "compiler_err": "",
+    "error": "",
+    "builder_result": {
+      "diagnostics": [
+        {
+          "severity": "ERROR",
+          "file": "Blink.ino",
+          "line": 1,
+          "column": 29,
+          "message": "'led' was not declared in this scope\n void setup() { digitalWrite(led, HIGH); }\n                             ^~~"
+        }
+      ]
+    }
+  }
+}

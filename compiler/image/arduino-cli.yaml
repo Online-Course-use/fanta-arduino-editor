@@ -1,0 +1,12 @@
+locale: en
+directories:
+  data: /work/toolchain
+  downloads: /work/downloads
+  user: /work/sketchbook
+build_cache:
+  path: /work/cache
+  compilations_before_purge: 0
+metrics:
+  enabled: false
+updater:
+  enable_notification: false

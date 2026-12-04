@@ -1,0 +1,8 @@
+{
+  "exitCode": 1,
+  "stdout": {
+    "compiler_err": "",
+    "error": "data section exceeds available space in board",
+    "builder_result": {}
+  }
+}

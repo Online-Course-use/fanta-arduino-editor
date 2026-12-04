@@ -1,0 +1,10 @@
+Servo|1.3.0|Servo.h
+Stepper|1.1.3|Stepper.h
+LiquidCrystal|1.0.7|LiquidCrystal.h
+LiquidCrystal I2C|1.1.2|LiquidCrystal_I2C.h
+DHT sensor library|1.4.7|DHT.h
+Adafruit Unified Sensor|1.1.15|Adafruit_Sensor.h
+Adafruit NeoPixel|1.15.6|Adafruit_NeoPixel.h
+LedControl|1.0.6|LedControl.h
+NewPing|1.9.7|NewPing.h
+IRremote|4.7.1|IRremote.hpp

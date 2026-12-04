@@ -1,0 +1,62 @@
+:root {
+  color: #142b31;
+  background: #f1f6f5;
+  font: 16px/1.55 system-ui, sans-serif;
+}
+
+main {
+  max-width: 52rem;
+  margin: 3rem auto;
+  padding: 0 1rem;
+}
+
+h1 { margin: 0 0 1.5rem; }
+h2, p { margin: 0; }
+label { display: block; font-weight: 650; margin-bottom: .5rem; }
+
+textarea, section, dialog {
+  box-sizing: border-box;
+  border: 1px solid #78918f;
+  border-radius: .65rem;
+  background: white;
+}
+
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 12rem;
+  padding: 1rem;
+  color: inherit;
+  font: 1rem/1.6 ui-monospace, Consolas, monospace;
+  resize: vertical;
+}
+
+textarea[aria-invalid="true"] { border-color: #b92f36; }
+textarea[aria-invalid="true"]::selection { background: #f9b6b4; color: #4a0b12; }
+
+.actions { display: flex; flex-wrap: wrap; gap: .65rem; margin: 1rem 0; }
+
+button {
+  border: 1px solid #42716f;
+  border-radius: .5rem;
+  padding: .55rem 1.1rem;
+  background: white;
+  color: #153d3d;
+  cursor: pointer;
+  font: inherit;
+}
+
+#upload { background: #165b59; color: white; }
+button:disabled { cursor: default; opacity: .55; }
+:focus-visible { outline: 3px solid #2a7975; outline-offset: 3px; }
+
+section, dialog { padding: 1rem; }
+dialog { max-width: min(26rem, 90vw); }
+dialog::backdrop { background: rgb(20 43 49 / 55%); }
+dialog h2 { margin-bottom: .5rem; }
+
+.output-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem; }
+#status:not(:empty), #serial-help { margin: .65rem 0; }
+#diagnostics { padding-left: 1.4rem; }
+[data-severity="error"] { color: #9d2637; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }

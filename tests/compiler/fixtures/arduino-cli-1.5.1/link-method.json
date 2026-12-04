@@ -1,0 +1,8 @@
+{
+  "exitCode": 1,
+  "stdout": {
+    "compiler_err": "undefined reference to `Display::show(int)'",
+    "error": "",
+    "builder_result": {}
+  }
+}

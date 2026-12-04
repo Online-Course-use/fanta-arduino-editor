@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!arduino-cli
+!arduino-cli.yaml
+!libraries.txt
+!smoke.sh
+!Blink/
+!Blink/Blink.ino

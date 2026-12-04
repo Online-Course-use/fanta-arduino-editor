@@ -1,0 +1,49 @@
+FROM --platform=linux/amd64 docker.io/library/buildpack-deps:bookworm-curl@sha256:d1f028369772013fe9aa1634329843d4ad1a6f22ab0b265f752cea293bbaedae
+
+ARG TARGETARCH
+ENV ARDUINO_CLI_VERSION=1.5.1 \
+    ARDUINO_CLI_SHA256=28a8e119c498a25607821c36cb2dc49e8463941b261a0d99091baa7bc692dd2b \
+    ARDUINO_AVR_VERSION=1.8.8 \
+    HOME=/home/arduino
+
+RUN set -eu; \
+    test "$TARGETARCH" = amd64; \
+    groupadd --gid 1000 arduino; \
+    useradd --uid 1000 --gid 1000 --create-home --home-dir "$HOME" --shell /bin/sh arduino; \
+    install -d -m 0755 -o 1000 -g 1000 /work /work/toolchain /work/sketchbook /work/cache; \
+    staging="$(mktemp -d)"; \
+    archive="arduino-cli_$ARDUINO_CLI_VERSION"_Linux_64bit.tar.gz; \
+    curl --fail --silent --show-error --location --retry 3 \
+      "https://github.com/arduino/arduino-cli/releases/download/v$ARDUINO_CLI_VERSION/$archive" \
+      --output "$staging/$archive"; \
+    printf '%s  %s\n' "$ARDUINO_CLI_SHA256" "$staging/$archive" | sha256sum --check --strict; \
+    tar -xzf "$staging/$archive" -C "$staging"; \
+    install -D -m 0755 "$staging/arduino-cli" /usr/local/libexec/arduino-cli; \
+    if [ -f "$staging/LICENSE.txt" ]; then \
+      install -D -m 0644 "$staging/LICENSE.txt" /usr/local/share/doc/arduino-cli/LICENSE.txt; \
+    fi; \
+    rm -rf -- "$staging"
+
+COPY --chmod=0755 arduino-cli /usr/local/bin/arduino-cli
+COPY --chmod=0755 smoke.sh /usr/local/bin/arduino-image-smoke
+COPY arduino-cli.yaml libraries.txt /usr/local/share/arduino-avr/
+COPY Blink/Blink.ino /usr/local/share/arduino-avr/Blink/Blink.ino
+
+USER 1000:1000
+WORKDIR /work
+
+RUN set -eu; \
+    arduino-cli core update-index; \
+    arduino-cli lib update-index; \
+    arduino-cli core install "arduino:avr@$ARDUINO_AVR_VERSION"; \
+    while IFS='|' read -r library version header; do \
+      arduino-cli lib install --no-deps "$library@$version"; \
+    done < /usr/local/share/arduino-avr/libraries.txt; \
+    test -s /work/toolchain/package_index.json; \
+    test -s /work/toolchain/library_index.json; \
+    install -D /usr/local/share/arduino-avr/Blink/Blink.ino /work/src/Blink/Blink.ino; \
+    arduino-cli compile --fqbn arduino:avr:uno --warnings default \
+      --output-dir /work/out /work/src/Blink; \
+    test -s /work/out/Blink.ino.hex; \
+    test -n "$(find /work/cache/cores -type f -name core.a -readable -print -quit)"; \
+    rm -rf -- /work/downloads /work/src /work/cache/sketches /work/out

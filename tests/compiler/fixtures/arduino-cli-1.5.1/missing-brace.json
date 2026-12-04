@@ -1,0 +1,18 @@
+{
+  "exitCode": 1,
+  "stdout": {
+    "compiler_err": "",
+    "error": "",
+    "builder_result": {
+      "diagnostics": [
+        {
+          "severity": "ERROR",
+          "file": "Blink.ino",
+          "line": 3,
+          "column": 12,
+          "message": "expected '}' at end of input\n   delay(10);\n            ^"
+        }
+      ]
+    }
+  }
+}

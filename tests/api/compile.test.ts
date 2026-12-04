@@ -1,0 +1,200 @@
+import { exportSPKI, generateKeyPair, SignJWT, type JWTPayload } from "jose";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { createCompileHandler, MAX_COMPILE_BODY_BYTES } from "../../compiler/handler.js";
+import { CompileProblem } from "../../compiler/problem.js";
+import endpoint from "../../api/compile.js";
+import { input, output } from "../compiler/fixtures.js";
+
+const origin = "https://editor.example.invalid";
+const url = origin + "/api/compile";
+const validBody = { boardId: "uno-r3", boardOptions: {}, warnings: "default", sketch: "Blink", files: input.files };
+let keyPair: Awaited<ReturnType<typeof generateKeyPair>>;
+let pem: string;
+let validToken: string;
+
+async function token(audience = "fanta-arduino-compile", expiration: string | number = "10m", claims = { sub: "student", jti: "request" }) {
+  return new SignJWT(claims).setProtectedHeader({ alg: "ES256" }).setAudience(audience)
+    .setExpirationTime(expiration).sign(keyPair.privateKey);
+}
+
+beforeAll(async () => {
+  keyPair = await generateKeyPair("ES256");
+  pem = (await exportSPKI(keyPair.publicKey)).replace(/\n/g, "\\n");
+  validToken = await token();
+});
+
+function request(body = JSON.stringify(validBody), headers: Record<string, string> = {}) {
+  return new Request(url, {
+    method: "POST", body,
+    headers: { Origin: origin, Authorization: "Bearer " + validToken, ...headers },
+  });
+}
+
+function setup() {
+  const run = vi.fn().mockResolvedValue(output);
+  const limit = vi.fn().mockResolvedValue(null);
+  const handle = createCompileHandler({
+    env: { VITE_TOKEN_PUBLIC_KEY: pem, COMPILE_ALLOWED_ORIGINS: "https://extra.example.invalid" },
+    run, limit,
+  });
+  return { run, limit, handle };
+}
+
+describe("compile endpoint", () => {
+  it.each(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"])("rejects %s with the same method guard", async (method) => {
+    const response = await endpoint.fetch(new Request(url, { method }));
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("POST");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({ code: "METHOD_NOT_ALLOWED" });
+  });
+
+  it("authenticates before parsing the body or checking the origin", async () => {
+    const { handle, run, limit } = setup();
+    const response = await handle(request("invalid JSON", { Authorization: "", Origin: "null" }));
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: "INVALID_TOKEN" });
+    expect(run).not.toHaveBeenCalled();
+    expect(limit).not.toHaveBeenCalled();
+  });
+
+  it("accepts only signed compile tokens with exp, sub and jti", async () => {
+    const { handle } = setup();
+    const expired = await token("fanta-arduino-compile", Math.floor(Date.now() / 1000) - 60);
+    const wrongAudience = await token("fanta-arduino-editor");
+    const invalidClaims = await token("fanta-arduino-compile", "10m", { sub: "student", jti: "" });
+    for (const [value, code] of [[expired, "TOKEN_EXPIRED"], [wrongAudience, "INVALID_TOKEN"], [invalidClaims, "INVALID_TOKEN"]]) {
+      const response = await handle(request(undefined, { Authorization: "Bearer " + value }));
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({ code });
+    }
+  });
+
+  const validExpiration = Math.floor(Date.now() / 1000) + 600;
+  it.each([
+    { sub: "subject", jti: "request" },
+    { exp: validExpiration, jti: "request" },
+    { exp: validExpiration, sub: "subject" },
+    { exp: validExpiration, sub: "  ", jti: "request" },
+    { exp: validExpiration, sub: "subject", jti: "  " },
+  ])("rejects missing and blank JWT claims %j", async (claims: JWTPayload) => {
+    const { handle, limit } = setup();
+    const signed = await new SignJWT(claims).setProtectedHeader({ alg: "ES256" })
+      .setAudience("fanta-arduino-compile").sign(keyPair.privateKey);
+    const response = await handle(request(undefined, { Authorization: "Bearer " + signed }));
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: "INVALID_TOKEN" });
+    expect(limit).not.toHaveBeenCalled();
+  });
+
+  it("rejects a null Origin even for an opaque request URL", async () => {
+    const { handle, run } = setup();
+    const opaque = new Request("data:application/json,opaque", {
+      method: "POST", body: JSON.stringify(validBody),
+      headers: { Authorization: "Bearer " + validToken, Origin: "null" },
+    });
+    const response = await handle(opaque);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "FORBIDDEN_ORIGIN" });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("requires an allowed origin and accepts an explicitly allowed origin", async () => {
+    const { handle, run } = setup();
+    const absent = new Request(url, {
+      method: "POST", body: JSON.stringify(validBody), headers: { Authorization: "Bearer " + validToken },
+    });
+    for (const value of [absent, request(undefined, { Origin: "https://wrong.example.invalid" })]) {
+      const response = await handle(value);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: "FORBIDDEN_ORIGIN" });
+    }
+    expect(run).not.toHaveBeenCalled();
+    const response = await handle(request(undefined, { Origin: "https://extra.example.invalid" }));
+    expect(response.status).toBe(200);
+  });
+
+  it.each([
+    "{",
+    "null",
+    JSON.stringify({ ...validBody, files: [null] }),
+    JSON.stringify({ ...validBody, warnings: [] }),
+    JSON.stringify({ ...validBody, boardOptions: { cpu: "other" } }),
+    JSON.stringify({ ...validBody, fqbn: "not-accepted" }),
+  ])("rejects malformed request data", async (body) => {
+    const { handle, limit } = setup();
+    const response = await handle(request(body));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "INVALID_SKETCH" });
+    expect(limit).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown board ID", async () => {
+    const { handle } = setup();
+    const response = await handle(request(JSON.stringify({ ...validBody, boardId: "constructor" })));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "UNKNOWN_BOARD" });
+  });
+
+  it("checks declared size and counts actual stream bytes before parsing", async () => {
+    const { handle, run } = setup();
+    expect(MAX_COMPILE_BODY_BYTES).toBe(4 * 1024 * 1024);
+    const declared = await handle(request("x", { "Content-Length": String(MAX_COMPILE_BODY_BYTES + 1) }));
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(MAX_COMPILE_BODY_BYTES + 1));
+        controller.close();
+      },
+    });
+    const streamed = new Request(url, {
+      method: "POST", headers: { Origin: origin, Authorization: "Bearer " + validToken, "Content-Length": "1" },
+      body: stream, ...{ duplex: "half" },
+    });
+    for (const response of [declared, await handle(streamed)]) {
+      expect(response.status).toBe(413);
+      expect(await response.json()).toMatchObject({ code: "TOO_LARGE" });
+    }
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("extracts locked libraries without forwarding the metadata or its unrelated fields", async () => {
+    const { handle, run, limit } = setup();
+    const metadata = [
+      "default_profile: uno", "profiles:", "  uno:", "    platforms:",
+      "      - platform: arduino:avr", "        platform_index_url: https://example.invalid/metadata.json",
+      "    libraries:", "      - Servo (1.3.0)",
+    ].join("\n");
+    const response = await handle(request(JSON.stringify({
+      ...validBody, files: [...validBody.files, { path: "sketch.yaml", content: metadata }],
+    })));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({
+      status: "success", files: [{ name: "Blink.ino.hex", encoding: "utf8" }], chip: "atmega328p",
+    });
+    expect(limit).toHaveBeenCalledWith("student");
+    expect(run).toHaveBeenCalledWith({
+      ...input, libraries: [{ name: "Servo", version: "1.3.0" }],
+    });
+  });
+
+  it("returns the same wait in Retry-After and the rate-limit body", async () => {
+    const { handle, run, limit } = setup();
+    limit.mockResolvedValue(37);
+    const response = await handle(request());
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("37");
+    expect(await response.json()).toMatchObject({ code: "RATE_LIMITED", retryAfterSeconds: 37, errors: [] });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("maps known failures and never returns unexpected exception text", async () => {
+    const { handle, run } = setup();
+    run.mockRejectedValueOnce(new CompileProblem("TIMEOUT")).mockRejectedValueOnce(new Error("PRIVATE_SYNTHETIC_MARKER"));
+    const timeout = await handle(request());
+    const failure = await handle(request());
+    expect(timeout.status).toBe(504);
+    expect(failure.status).toBe(500);
+    expect(await failure.text()).not.toContain("PRIVATE_SYNTHETIC_MARKER");
+  });
+});

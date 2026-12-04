@@ -1,0 +1,29 @@
+{
+  "exitCode": 0,
+  "stdout": {
+    "compiler_err": "",
+    "builder_result": {
+      "diagnostics": [
+        {
+          "severity": "WARNING",
+          "file": "Blink.ino",
+          "line": 1,
+          "column": 2,
+          "message": "#warning Fixture warning [-Wcpp]\n #warning Fixture warning\n  ^~~~~~~"
+        }
+      ],
+      "executable_sections_size": [
+        {
+          "name": "text",
+          "size": 444,
+          "max_size": 32256
+        },
+        {
+          "name": "data",
+          "size": 9,
+          "max_size": 2048
+        }
+      ]
+    }
+  }
+}

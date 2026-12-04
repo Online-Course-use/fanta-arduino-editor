@@ -1,0 +1,142 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const project = new URL("../../", import.meta.url);
+const read = (path: string) => readFileSync(new URL(path, project), "utf8").replace(/\r\n/g, "\n");
+
+const dockerfile = read("compiler/image/Dockerfile");
+const cliConfig = read("compiler/image/arduino-cli.yaml");
+const wrapper = read("compiler/image/arduino-cli");
+const smoke = read("compiler/image/smoke.sh");
+const libraries = read("compiler/image/libraries.txt").trim().split("\n").map((row) => row.split("|"));
+const release = read(".github/workflows/image.yml");
+const ci = read(".github/workflows/ci.yml");
+
+function keysUnder(source: string, key: string): string[] {
+  const lines = source.split("\n");
+  const start = lines.indexOf(key + ":");
+  expect(start).toBeGreaterThanOrEqual(0);
+  const keys: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (!line) continue;
+    if (/^\S/.test(line)) break;
+    const child = /^ {2}([\w-]+):/.exec(line);
+    if (child) keys.push(child[1]);
+  }
+  return keys;
+}
+
+describe("Arduino AVR image", () => {
+  it("pins the Linux amd64 base, Arduino CLI checksum and AVR version", () => {
+    expect(dockerfile).toMatch(/^FROM --platform=linux\/amd64 .+@sha256:[a-f0-9]{64}$/m);
+    expect(dockerfile).toContain("ARDUINO_CLI_VERSION=1.5.1");
+    expect(dockerfile).toContain("ARDUINO_CLI_SHA256=28a8e119c498a25607821c36cb2dc49e8463941b261a0d99091baa7bc692dd2b");
+    expect(dockerfile).toContain("ARDUINO_AVR_VERSION=1.8.8");
+    expect(dockerfile).toContain("sha256sum --check --strict");
+    expect(dockerfile.indexOf("sha256sum --check")).toBeLessThan(dockerfile.indexOf("tar -xzf"));
+    expect(dockerfile).toContain('core install "arduino:avr@$ARDUINO_AVR_VERSION"');
+  });
+
+  it("pins every library and smoke-compiles a sketch for each manifest entry", () => {
+    expect(libraries.map(([name, version]) => [name, version])).toEqual([
+      ["Servo", "1.3.0"],
+      ["Stepper", "1.1.3"],
+      ["LiquidCrystal", "1.0.7"],
+      ["LiquidCrystal I2C", "1.1.2"],
+      ["DHT sensor library", "1.4.7"],
+      ["Adafruit Unified Sensor", "1.1.15"],
+      ["Adafruit NeoPixel", "1.15.6"],
+      ["LedControl", "1.0.6"],
+      ["NewPing", "1.9.7"],
+      ["IRremote", "4.7.1"],
+    ]);
+    for (const [, , header] of libraries) {
+      expect(smoke).toContain(header + ")");
+    }
+    expect(dockerfile).toContain('lib install --no-deps "$library@$version"');
+    expect(smoke).toMatch(/^set -eu$/m);
+    expect(smoke).toMatch(/^done < \/usr\/local\/share\/arduino-avr\/libraries\.txt$/m);
+    expect(smoke).not.toMatch(/\|\|\s*true/);
+    expect(smoke).toContain("example \"$header\"");
+    expect(smoke).toContain('test -s "$scratch/out/$sketch/$sketch.ino.hex"');
+  });
+
+  it("sets runtime paths explicitly and keeps the indexes and warm core available to a non-root user", () => {
+    const users = Array.from(dockerfile.matchAll(/^USER\s+([^\n]+)$/gm), (line) => line[1]);
+    expect(users.at(-1)).toBe("1000:1000");
+    expect(dockerfile).toMatch(/^WORKDIR \/work$/m);
+    expect(dockerfile).toContain("-o 1000 -g 1000 /work");
+    expect(dockerfile).not.toMatch(/^\s*(?:ENTRYPOINT|CMD)\b/m);
+    expect(wrapper).toContain('--config-file /usr/local/share/arduino-avr/arduino-cli.yaml "$@"');
+    expect(cliConfig).toMatch(/directories:\n  data: \/work\/toolchain\n  downloads: \/work\/downloads\n  user: \/work\/sketchbook/);
+    expect(cliConfig).toMatch(/build_cache:\n  path: \/work\/cache/);
+    expect(cliConfig).toMatch(/metrics:\n  enabled: false\nupdater:\n  enable_notification: false/);
+    expect(dockerfile).toContain("core update-index");
+    expect(dockerfile).toContain("lib update-index");
+    expect(dockerfile + smoke).not.toContain("--build-path");
+    expect(dockerfile).toContain("--output-dir /work/out /work/src/Blink");
+    expect(dockerfile).toMatch(/rm -rf -- [^\n]*\/work\/cache\/sketches/);
+    for (const source of [dockerfile, smoke]) expect(source).toContain("find /work/cache/cores -type f -name core.a");
+    expect(smoke).toContain("--warnings all --verbose");
+    expect(smoke).toContain('"$scratch/Pulse" >"$scratch/pulse.log"');
+    expect(smoke).toContain('test "$(id -u)" -ne 0');
+    expect(smoke).toContain("test -w /work/sketchbook/libraries");
+    expect(smoke).toContain("test -s /work/toolchain/package_index.json");
+    expect(smoke).toContain("test -s /work/toolchain/library_index.json");
+    expect(smoke).toContain("Using precompiled core:");
+    expect(smoke).toContain("curl --version");
+  });
+});
+
+describe("CI workflows", () => {
+  it("limits publishing to manual runs and grants OIDC only to the release workflow", () => {
+    expect(keysUnder(release, "on")).toEqual(["workflow_dispatch"]);
+    expect(keysUnder(release, "permissions")).toEqual(["contents"]);
+    expect(release).toMatch(/^  contents: read$/m);
+    const [build, publish] = release.split("\n  publish:\n");
+    expect(build).not.toContain("id-token");
+    expect(publish).toMatch(/^      id-token: write$/m);
+    expect(publish).toContain("needs: build");
+    expect(publish).toContain("if: github.ref == 'refs/heads/main'");
+    expect(publish).toContain("environment: image-publish");
+    expect(release).toMatch(/team: \$\{\{ vars\.VERCEL_TEAM_ID \}\}/);
+    expect(release).toMatch(/VERCEL_TEAM_SLUG: \$\{\{ vars\.VERCEL_TEAM_SLUG \}\}/);
+    expect(release).toContain("cancel-in-progress: false");
+
+    expect(keysUnder(ci, "on")).toEqual(["push", "pull_request"]);
+    expect(keysUnder(ci, "permissions")).toEqual(["contents"]);
+    expect(ci).toMatch(/^  contents: read$/m);
+    expect(ci).not.toMatch(/id-token:|vcr-action|skopeo|docker push/);
+    expect(ci).toMatch(/run: npm ci\n.*run: npm run typecheck\n.*run: npm test\n.*run: npm run build/);
+  });
+
+  it("uses pinned actions and no workflow secrets or build-time credential mounts", () => {
+    const actions = Array.from([release, ci].join("\n").matchAll(/\buses:\s+(\S+)/g), (match) => match[1]);
+    expect(actions).toHaveLength(8);
+    for (const action of actions) {
+      expect(action).toMatch(/^[\w./-]+@[a-f0-9]{40}$/);
+    }
+    expect([release, ci].join("\n")).not.toMatch(/\$\{\{\s*secrets[.\[]/i);
+    expect(release + dockerfile).not.toMatch(/--secret\b|--mount=type=secret/);
+  });
+
+  it("smokes the same rootfs offline and enforces sizes and tag checks before publishing", () => {
+    expect(release).toContain("--platform linux/amd64");
+    expect(release).toContain("compression=zstd");
+    expect(release).toContain(".rootfs.diff_ids");
+    expect(release).toContain(".RootFS.Layers");
+    expect(release).toContain(".size <= 2000000000");
+    expect(release).toContain('-le 15000000000');
+    expect(release).toContain("--network none");
+    expect(release).toContain("skopeo inspect");
+    expect(release).toContain('if ! node .github/workflows/missing-tag.mjs "$probe"; then');
+    expect(release).toContain("skopeo copy --preserve-digests");
+    expect(release.indexOf("--network none")).toBeLessThan(release.indexOf("vercel/vcr-action/login"));
+    expect(release.indexOf("skopeo inspect")).toBeLessThan(release.indexOf("skopeo copy"));
+    const verify = 'test "$(cat "$RUNNER_TEMP/vcr-digest")" = "$OCI_DIGEST"';
+    expect(release.indexOf(verify)).toBeGreaterThan(release.indexOf("skopeo copy"));
+    expect(release.indexOf(verify)).toBeLessThan(release.indexOf("Published:"));
+    expect(release).toContain("artifact-ids: ${{ needs.build.outputs.artifact }}");
+    expect(release).toContain("OCI_DIGEST: ${{ needs.build.outputs.digest }}");
+  });
+});

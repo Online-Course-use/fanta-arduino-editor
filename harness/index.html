@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Arduino 教室測試頁</title>
+    <link rel="stylesheet" href="./style.css">
+  </head>
+  <body>
+    <main>
+      <h1>Arduino 教室測試頁</h1>
+      <label for="code">Blink.ino</label>
+      <textarea id="code" rows="15" spellcheck="false"></textarea>
+      <div class="actions">
+        <button id="verify" type="button">驗證</button>
+        <button id="upload" type="button">上傳</button>
+        <button id="cancel" type="button" hidden>取消驗證</button>
+      </div>
+      <p id="serial-help" hidden>此瀏覽器不支援序列埠。請用 Chrome 或 Edge 上傳程式。</p>
+      <section aria-labelledby="output-title">
+        <div class="output-header">
+          <h2 id="output-title">輸出</h2>
+          <span id="duration"></span>
+        </div>
+        <p id="status" role="status"></p>
+        <ul id="diagnostics" hidden></ul>
+        <pre id="log" hidden></pre>
+      </section>
+    </main>
+    <dialog id="board-dialog" aria-labelledby="board-title">
+      <form method="dialog">
+        <h2 id="board-title">選擇開發板</h2>
+        <p id="board-hint"></p>
+        <div class="actions">
+          <button value="uno-r3">Arduino Uno R3</button>
+          <button value="cancel" autofocus>取消</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

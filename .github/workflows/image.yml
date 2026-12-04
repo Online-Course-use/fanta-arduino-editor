@@ -1,0 +1,165 @@
+name: Publish Arduino AVR image
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "New immutable image version (X.Y.Z)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arduino-avr-image-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    outputs:
+      image: ${{ steps.release.outputs.image }}
+      digest: ${{ steps.sizes.outputs.digest }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      IMAGE_VERSION: ${{ inputs.version }}
+      VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
+    steps:
+      - name: Validate the release inputs
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$VERCEL_TEAM_SLUG" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]
+          printf 'image=vcr.vercel.com/%s/fanta-arduino-editor/arduino-avr:%s\n' \
+            "$VERCEL_TEAM_SLUG" "$IMAGE_VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Build a local smoke image and the zstd OCI image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            --output "type=docker,name=arduino-avr:smoke,dest=$RUNNER_TEMP/arduino-avr-smoke.tar" \
+            --output "type=oci,tar=false,dest=$RUNNER_TEMP/arduino-avr-oci,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true" \
+            compiler/image
+          docker load --input "$RUNNER_TEMP/arduino-avr-smoke.tar"
+
+      - name: Check compressed sizes and match the image under test
+        id: sizes
+        env:
+          IMAGE: ${{ steps.release.outputs.image }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          oci="$RUNNER_TEMP/arduino-avr-oci"
+          digest="$(jq -er '
+            .manifests
+            | select(length == 1)
+            | .[0].digest
+            | select(test("^sha256:[0-9a-f]{64}$"))
+          ' "$oci/index.json")"
+          manifest="$oci/blobs/sha256/${digest#sha256:}"
+          config_digest="$(jq -er '.config.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$manifest")"
+          config="$oci/blobs/sha256/${config_digest#sha256:}"
+          jq -e '.os == "linux" and .architecture == "amd64" and
+            .config.User == "1000:1000" and .config.WorkingDir == "/work"' "$config" > /dev/null
+          test "$(jq -c '.rootfs.diff_ids' "$config")" = \
+            "$(docker image inspect --format '{{json .RootFS.Layers}}' arduino-avr:smoke)"
+          jq -e '(.layers | length > 0) and all(.layers[];
+            .mediaType == "application/vnd.oci.image.layer.v1.tar+zstd" and
+            .size > 0 and .size <= 2000000000)' "$manifest" > /dev/null
+          largest="$(jq -er '[.layers[].size] | max' "$manifest")"
+          payload="$(jq -er '[.layers[].size, .config.size] | add' "$manifest")"
+          total="$((payload + $(wc -c < "$manifest")))"
+          test "$total" -le 15000000000
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          {
+            printf 'Image tag: %s\n\n' "$IMAGE"
+            printf 'OCI manifest: %s\n\n' "$digest"
+            printf 'Largest compressed layer: %s bytes\n\n' "$largest"
+            printf 'Total compressed image: %s bytes\n' "$total"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run image smoke tests offline
+        run: docker run --rm --network none --entrypoint /usr/local/bin/arduino-image-smoke arduino-avr:smoke
+
+      - name: Transfer verified OCI layout
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: arduino-avr-oci
+          path: ${{ runner.temp }}/arduino-avr-oci/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    environment: image-publish
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      IMAGE: ${{ needs.build.outputs.image }}
+      OCI_DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/arduino-avr-oci
+          merge-multiple: true
+
+      - name: Verify downloaded manifest against the build
+        shell: bash
+        run: |
+          set -euo pipefail
+          oci="$RUNNER_TEMP/arduino-avr-oci"
+          [[ "$OCI_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          test "$(jq -er '.manifests | select(length == 1) | .[0].digest' "$oci/index.json")" = "$OCI_DIGEST"
+          printf '%s  %s\n' "${OCI_DIGEST#sha256:}" "$oci/blobs/sha256/${OCI_DIGEST#sha256:}" | sha256sum --check --strict
+
+      - name: Log in to VCR via OIDC
+        uses: vercel/vcr-action/login@768239251a1d0187eefddeb7d752d38169a89899 # v1
+        with:
+          team: ${{ vars.VERCEL_TEAM_ID }}
+
+      - name: Reject an existing tag and publish the verified OCI manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          test -s "$authfile"
+          probe="$RUNNER_TEMP/vcr-inspect.err"
+          if skopeo inspect --authfile "$authfile" --raw "docker://$IMAGE" > /dev/null 2>"$probe"; then
+            printf 'Tag already exists: %s\n' "$IMAGE" >&2
+            exit 1
+          fi
+          # Authentication and registry failures must not be treated as a missing tag.
+          if ! node .github/workflows/missing-tag.mjs "$probe"; then
+            printf 'Could not confirm that the tag is absent.\n' >&2
+            exit 1
+          fi
+          skopeo copy --preserve-digests --dest-authfile "$authfile" \
+            --digestfile "$RUNNER_TEMP/vcr-digest" \
+            "oci:$RUNNER_TEMP/arduino-avr-oci" "docker://$IMAGE"
+          test "$(cat "$RUNNER_TEMP/vcr-digest")" = "$OCI_DIGEST"
+          printf '\nPublished: %s@%s\n' "${IMAGE%:*}" "$OCI_DIGEST" >> "$GITHUB_STEP_SUMMARY"

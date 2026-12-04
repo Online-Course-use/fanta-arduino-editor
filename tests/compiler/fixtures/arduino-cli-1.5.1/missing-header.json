@@ -1,0 +1,18 @@
+{
+  "exitCode": 1,
+  "stdout": {
+    "compiler_err": "",
+    "error": "",
+    "builder_result": {
+      "diagnostics": [
+        {
+          "severity": "FATAL",
+          "file": "Blink.ino",
+          "line": 1,
+          "column": 10,
+          "message": "M0FixtureMissingHeader.h: No such file or directory\n #include <M0FixtureMissingHeader.h>\n          ^~~~~~~~~~~~~~~~~~~~~~~~~~"
+        }
+      ]
+    }
+  }
+}
