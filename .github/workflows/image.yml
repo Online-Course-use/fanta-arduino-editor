@@ -153,13 +153,16 @@ jobs:
             printf 'Tag already exists: %s\n' "$IMAGE" >&2
             exit 1
           fi
-          # Authentication and registry failures must not be treated as a missing tag.
+          # The classifier uses the publish job's IMAGE to verify the manifest repository and tag.
           if ! node .github/workflows/missing-tag.mjs "$probe"; then
-            printf 'Could not confirm that the tag is absent. skopeo said:\n' >&2
-            # Show the registry error so the matcher can be fixed; mask anything token-like.
-            head -c 4000 "$probe" | sed -E 's/(Bearer|Basic|token=|password=)[^ "]*/\1***/Ig' >&2
+            node .github/workflows/missing-tag.mjs --summary "$probe"
             exit 1
           fi
+          tags="$RUNNER_TEMP/vcr-tags.json"
+          list_err="$RUNNER_TEMP/vcr-list-tags.err"
+          list_status=0
+          skopeo list-tags --authfile "$authfile" "docker://${IMAGE%:*}" >"$tags" 2>"$list_err" || list_status=$?
+          node .github/workflows/missing-tag.mjs --check-list "$tags" "$list_err" "$list_status"
           skopeo copy --preserve-digests --dest-authfile "$authfile" \
             --digestfile "$RUNNER_TEMP/vcr-digest" \
             "oci:$RUNNER_TEMP/arduino-avr-oci" "docker://$IMAGE"

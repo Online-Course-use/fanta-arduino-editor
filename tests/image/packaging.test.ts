@@ -130,6 +130,13 @@ describe("CI workflows", () => {
     expect(release).toContain("--network none");
     expect(release).toContain("skopeo inspect");
     expect(release).toContain('if ! node .github/workflows/missing-tag.mjs "$probe"; then');
+    expect(release).toContain('node .github/workflows/missing-tag.mjs --summary "$probe"');
+    expect(release).not.toContain('head -c 4000 "$probe"');
+    const list = 'skopeo list-tags --authfile "$authfile" "docker://${IMAGE%:*}" >"$tags" 2>"$list_err" || list_status=$?';
+    const checkList = 'node .github/workflows/missing-tag.mjs --check-list "$tags" "$list_err" "$list_status"';
+    expect(release.indexOf(list)).toBeGreaterThan(release.indexOf('missing-tag.mjs "$probe"'));
+    expect(release.indexOf(checkList)).toBeGreaterThan(release.indexOf(list));
+    expect(release.indexOf("skopeo copy")).toBeGreaterThan(release.indexOf(checkList));
     expect(release).toContain("skopeo copy --preserve-digests");
     expect(release.indexOf("--network none")).toBeLessThan(release.indexOf("vercel/vcr-action/login"));
     expect(release.indexOf("skopeo inspect")).toBeLessThan(release.indexOf("skopeo copy"));

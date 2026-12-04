@@ -1,0 +1,1 @@
+time="2026-12-04T07:07:43Z" level=fatal msg="Error parsing image name \"docker://vcr.vercel.com/fanta-online-course/fanta-arduino-editor/arduino-avr:1.0.0\": reading manifest 1.0.0 in vcr.vercel.com/fanta-online-course/fanta-arduino-editor/arduino-avr: StatusCode: 404, \"{\\\"error\\\":{\\\"code\\\":\\\"not_found\\\",\\\"message\\\":\\\"not found\\\"...\""
