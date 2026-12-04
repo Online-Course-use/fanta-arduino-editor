@@ -1,0 +1,8 @@
+.team
+.env
+.env.*
+!.env.example
+*.pem
+dist
+node_modules
+.vercel
