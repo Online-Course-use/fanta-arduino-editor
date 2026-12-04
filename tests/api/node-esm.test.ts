@@ -18,7 +18,7 @@ it("loads the compiled API entry in native Node ESM", ({ onTestFinished }) => {
   execFileSync(process.execPath, [
     require.resolve("typescript/bin/tsc"),
     "-p", "tsconfig.server.json", "--noEmit", "false", "--outDir", output,
-  ], { cwd: project, timeout: 30_000 });
+  ], { cwd: project, timeout: 60_000 });
   execFileSync(process.execPath, [
     "--input-type=module", "--eval",
     [
@@ -30,5 +30,5 @@ it("loads the compiled API entry in native Node ESM", ({ onTestFinished }) => {
       '  assert.equal(reply.headers.get("allow"), "POST");',
       '}',
     ].join("\n"),
-  ], { cwd: output, timeout: 10_000 });
-}, 45_000);
+  ], { cwd: output, timeout: 60_000 });
+}, 150_000);

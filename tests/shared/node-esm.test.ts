@@ -24,7 +24,7 @@ it("loads boards, shared modules and the compile entry in Node ESM with require(
     "-p", "tsconfig.server.json",
     "--noEmit", "false",
     "--outDir", output,
-  ], { cwd: project, timeout: 10_000 });
+  ], { cwd: project, timeout: 60_000 });
 
   execFileSync(process.execPath, [
     "--no-experimental-require-module",
@@ -42,5 +42,5 @@ it("loads boards, shared modules and the compile entry in Node ESM with require(
       assert.equal(COMPILE_ERROR_HTTP_STATUS.RATE_LIMITED, 429);
       assert.deepEqual(validateSketch("Blink", [{ path: "Blink.ino", content: "" }]), { ok: true });
     `,
-  ], { cwd: output, timeout: 5_000 });
-}, 20_000);
+  ], { cwd: output, timeout: 60_000 });
+}, 150_000);

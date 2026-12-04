@@ -64,10 +64,11 @@ function sandboxProblems(error: unknown): CompileProblem {
   return new CompileProblem("INTERNAL_ERROR");
 }
 
-function probe(session: SandboxSession, url: string, signal: AbortSignal, direct = false) {
-  const options = ["--disable", "--silent", "--head", "--output", "/dev/null", "--max-time", "3"];
+function probe(session: SandboxSession, url: string, signal: AbortSignal, timeoutSeconds: number, direct = false) {
+  const seconds = String(timeoutSeconds);
+  const options = ["--disable", "--silent", "--head", "--output", "/dev/null", "--connect-timeout", seconds, "--max-time", seconds];
   if (direct) options.push("--noproxy", "*");
-  return session.runCommand({ cmd: "curl", args: [...options, url], timeoutMs: 5_000, signal });
+  return session.runCommand({ cmd: "curl", args: [...options, url], timeoutMs: timeoutSeconds * 1000 + 2000, signal });
 }
 
 async function runCli(session: SandboxSession, args: string[], timeoutMs: number, signal: AbortSignal):
@@ -160,7 +161,7 @@ async function recoverUnconfirmedSandbox(provider: SandboxProvider, name: string
 }
 
 export function createSandboxRunner(image: string | undefined, provider: SandboxProvider = sdk): CompileRunner {
-  return async (input) => {
+  return async (input, timing, deferCleanup) => {
     if (!image) throw new CompileProblem("INTERNAL_ERROR");
     const paths: RunnerPaths = {
       sketch: "/work/src/" + input.sketch,
@@ -174,6 +175,7 @@ export function createSandboxRunner(image: string | undefined, provider: Sandbox
     let session: ActiveSandboxSession | undefined;
 
     try {
+      timing?.begin("create");
       sandbox = await provider.create({
         name, image, region: "hnd1", resources: { vcpus: 1 }, persistent: false, timeout: 90_000,
         networkPolicy: input.libraries.length ? LIBRARY_NETWORK : "deny-all",
@@ -183,23 +185,28 @@ export function createSandboxRunner(image: string | undefined, provider: Sandbox
       session = sandbox.currentSession();
 
       if (input.libraries.length) {
-        const online = await probe(session, ARDUINO_PROBE_URL, signal);
+        timing?.begin("install");
+        const online = await probe(session, ARDUINO_PROBE_URL, signal, 3);
         if (online.exitCode !== 0) throw new CompileProblem("BUSY");
         for (const { name, version } of input.libraries) {
           const install = await runCli(session, ["lib", "install", "--no-deps", name + "@" + version], 20_000, signal);
           if (install.outputLimited) return { ...install, paths };
           if (install.exitCode !== 0) throw installationFailure(install.stderr, install.stdout);
         }
-        await session.update({ networkPolicy: "deny-all" }, { signal });
       }
 
+      timing?.begin("network");
+      if (input.libraries.length) await session.update({ networkPolicy: "deny-all" }, { signal });
       if (session.networkPolicy !== "deny-all") throw new CompileProblem("BUSY");
+      const probeStart = performance.now();
       const probes = await Promise.all([
-        probe(session, ARDUINO_PROBE_URL, signal),
-        probe(session, DIRECT_PROBE_URL, signal, true),
+        probe(session, ARDUINO_PROBE_URL, signal, 1),
+        probe(session, DIRECT_PROBE_URL, signal, 1, true),
       ]);
+      console.log(probes[0].exitCode, probes[1].exitCode, Math.round(performance.now() - probeStart));
       if (probes.some(({ exitCode }) => !NO_CONNECTION.has(exitCode))) throw new CompileProblem("BUSY");
 
+      timing?.begin("prepare");
       const dirs = await session.runCommand({
         cmd: "mkdir", args: ["-p", paths.sketch, paths.output], timeoutMs: 5_000, signal,
       });
@@ -208,14 +215,32 @@ export function createSandboxRunner(image: string | undefined, provider: Sandbox
         path: paths.sketch + "/" + path, content,
       })), { signal });
 
+      timing?.begin("compile");
       const { exitCode, stdout, outputLimited } = await runCli(session, compileArgs(input, paths), COMPILE_TIMEOUT_MS, signal);
-      const hex = exitCode === 0 ? await readHex(session, paths.output + "/" + input.sketch + ".ino.hex", signal) : undefined;
+      let hex: string | undefined;
+      if (exitCode === 0) {
+        timing?.begin("read");
+        hex = await readHex(session, paths.output + "/" + input.sketch + ".ino.hex", signal);
+      }
       return { exitCode, stdout, outputLimited, hex, paths };
     } catch (error) {
       throw signal.aborted ? new CompileProblem("TIMEOUT") : sandboxProblems(error);
     } finally {
-      if (sandbox) await cleanUp(sandbox, session);
-      else await recoverUnconfirmedSandbox(provider, name);
+      if (deferCleanup) timing?.end();
+      else timing?.begin("cleanup");
+      const cleanup = (sandbox ? cleanUp(sandbox, session) : recoverUnconfirmedSandbox(provider, name))
+        .catch(() => { console.warn("編譯 Sandbox 清理失敗。"); });
+      if (deferCleanup) {
+        try {
+          deferCleanup(cleanup);
+        } catch {
+          console.warn("無法登記背景清理，改為等待 Sandbox 清理完成。");
+          await cleanup;
+        }
+      } else {
+        await cleanup;
+        timing?.end();
+      }
     }
   };
 }

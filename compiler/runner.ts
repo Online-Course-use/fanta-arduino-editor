@@ -1,5 +1,6 @@
 import type { BoardConfig } from "../boards/index.js";
 import type { CompileWarnings, SketchFile } from "../shared/compile-contract.js";
+import type { CompileTiming } from "./timing.js";
 
 export interface LibraryVersion {
   name: string;
@@ -32,7 +33,8 @@ export interface RunnerOutput extends RunnerCommandOutput {
   paths: RunnerPaths;
 }
 
-export type CompileRunner = (input: RunnerInput) => Promise<RunnerOutput>;
+export type DeferCleanup = (work: Promise<void>) => void;
+export type CompileRunner = (input: RunnerInput, timing?: CompileTiming, deferCleanup?: DeferCleanup) => Promise<RunnerOutput>;
 
 export const COMPILE_TIMEOUT_MS = 60_000;
 export const MAX_CLI_OUTPUT_BYTES = 4 * 1024 * 1024;

@@ -11,10 +11,11 @@ import { createLocalRunner } from "./local-runner.js";
 import { parseCompileOutput } from "./parse-output.js";
 import { CompileProblem } from "./problem.js";
 import { configuredRateLimiter, type CompileRateLimiter } from "./rate-limit.js";
-import type { CompileRunner } from "./runner.js";
+import type { CompileRunner, DeferCleanup } from "./runner.js";
 import { createSandboxRunner } from "./sandbox-runner.js";
 import { parseSketchLibraries } from "./sketch-yaml.js";
 import { verifyCompileToken } from "./token.js";
+import { CompileTiming } from "./timing.js";
 
 export const MAX_COMPILE_BODY_BYTES = 4 * 1024 * 1024;
 const warningLevels = new Set(["none", "default", "more", "all"]);
@@ -92,8 +93,8 @@ export function createCompileHandler({
   env: NodeJS.ProcessEnv;
   limit: CompileRateLimiter;
   run: CompileRunner;
-}): (request: Request) => Promise<Response> {
-  return async (request) => {
+}): (request: Request, deferCleanup?: DeferCleanup) => Promise<Response> {
+  const handle = async (request: Request, timing: CompileTiming, deferCleanup?: DeferCleanup) => {
     if (request.method !== "POST") return errorReply(new CompileProblem("METHOD_NOT_ALLOWED"));
 
     try {
@@ -135,25 +136,35 @@ export function createCompileHandler({
           retryAfterSeconds, errors: [], log: "",
         });
       }
-      return reply(parseCompileOutput(input, await run(input)));
+      return reply(parseCompileOutput(input, await run(input, timing, deferCleanup)));
     } catch (error) {
       return errorReply(error instanceof CompileProblem ? error : new CompileProblem("INTERNAL_ERROR"));
     }
+  };
+
+  return async (request, deferCleanup) => {
+    const timing = new CompileTiming();
+    const response = await handle(request, timing, deferCleanup);
+    const value = timing.header();
+    // COMPILE_ERROR is an HTTP 200 response under the compile contract.
+    if (response.ok) response.headers.set("Server-Timing", value);
+    console.log(value);
+    return response;
   };
 }
 
 let defaultHandler: ReturnType<typeof createCompileHandler> | undefined;
 
-export function handleCompile(request: Request): Promise<Response> {
+export function handleCompile(request: Request, deferCleanup?: DeferCleanup): Promise<Response> {
   defaultHandler ??= createCompileHandler({
     env: process.env,
     limit: configuredRateLimiter(process.env),
-    run: (input) => {
+    run: (input, timing, deferCleanup) => {
       const mode = process.env.COMPILE_RUNNER ?? "sandbox";
       if (mode === "local") return createLocalRunner(process.env)(input);
-      if (mode === "sandbox") return createSandboxRunner(process.env.SANDBOX_IMAGE)(input);
+      if (mode === "sandbox") return createSandboxRunner(process.env.SANDBOX_IMAGE)(input, timing, deferCleanup);
       throw new CompileProblem("INTERNAL_ERROR");
     },
   });
-  return defaultHandler(request);
+  return defaultHandler(request, deferCleanup);
 }

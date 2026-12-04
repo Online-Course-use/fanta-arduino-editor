@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@upstash/redis": "1.41.1",
+    "@vercel/functions": "3.12.1",
     "@vercel/sandbox": "4.0.0",
     "fflate": "0.8.3",
     "jose": "6.2.19"

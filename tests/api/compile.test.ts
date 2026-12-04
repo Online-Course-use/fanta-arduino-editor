@@ -45,6 +45,7 @@ describe("compile endpoint", () => {
     const response = await endpoint.fetch(new Request(url, { method }));
     expect(response.status).toBe(405);
     expect(response.headers.get("allow")).toBe("POST");
+    expect(response.headers.has("Server-Timing")).toBe(false);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toMatchObject({ code: "METHOD_NOT_ALLOWED" });
   });
@@ -53,6 +54,7 @@ describe("compile endpoint", () => {
     const { handle, run, limit } = setup();
     const response = await handle(request("invalid JSON", { Authorization: "", Origin: "null" }));
     expect(response.status).toBe(401);
+    expect(response.headers.has("Server-Timing")).toBe(false);
     expect(await response.json()).toMatchObject({ code: "INVALID_TOKEN" });
     expect(run).not.toHaveBeenCalled();
     expect(limit).not.toHaveBeenCalled();
@@ -107,6 +109,7 @@ describe("compile endpoint", () => {
     for (const value of [absent, request(undefined, { Origin: "https://wrong.example.invalid" })]) {
       const response = await handle(value);
       expect(response.status).toBe(403);
+      expect(response.headers.has("Server-Timing")).toBe(false);
       expect(await response.json()).toMatchObject({ code: "FORBIDDEN_ORIGIN" });
     }
     expect(run).not.toHaveBeenCalled();
@@ -175,7 +178,7 @@ describe("compile endpoint", () => {
     expect(limit).toHaveBeenCalledWith("student");
     expect(run).toHaveBeenCalledWith({
       ...input, libraries: [{ name: "Servo", version: "1.3.0" }],
-    });
+    }, expect.anything(), undefined);
   });
 
   it("returns the same wait in Retry-After and the rate-limit body", async () => {
@@ -183,6 +186,7 @@ describe("compile endpoint", () => {
     limit.mockResolvedValue(37);
     const response = await handle(request());
     expect(response.status).toBe(429);
+    expect(response.headers.has("Server-Timing")).toBe(false);
     expect(response.headers.get("retry-after")).toBe("37");
     expect(await response.json()).toMatchObject({ code: "RATE_LIMITED", retryAfterSeconds: 37, errors: [] });
     expect(run).not.toHaveBeenCalled();
