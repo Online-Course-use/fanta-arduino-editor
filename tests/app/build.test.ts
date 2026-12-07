@@ -1,0 +1,131 @@
+import { expect, it, vi } from "vitest";
+import { getBoard } from "../../boards/index.js";
+import type { CompileResponse, CompileSuccess, CompileWarnings } from "../../shared/compile-contract.js";
+import { createBuildActions } from "../../src/app/build.js";
+import type { compile } from "../../src/compile/client.js";
+import { createSketchStore } from "../../src/sketch/model.js";
+import type { SerialPort } from "../../src/serial/types.js";
+import { UploadError, type Uploader } from "../../src/upload/index.js";
+
+const hex = { name: "Blink.ino.hex", encoding: "utf8", address: null, data: ":00000001FF" } as const;
+const success: CompileSuccess = { status: "success", cached: false, uploader: "stk500v1", chip: "atmega328p",
+  files: [hex, { ...hex, name: "Blink.ino.with_bootloader.hex" }], size: { flash: [18, 32256], ram: [2, 2048] },
+  warnings: [], log: "" };
+function setup() {
+  const store = createSketchStore({ name: "Blink", files: [{ path: "Blink.ino", content: "void setup() {}" }] });
+  const port = new EventTarget() as SerialPort;
+  const lease = { owner: "upload" as const, port, release: vi.fn(async () => {}) };
+  const services = {
+    store, board: getBoard("uno-r3")!, canCompile: vi.fn(() => true), getToken: vi.fn(async () => "mock"),
+    warnings: vi.fn((): CompileWarnings => "more"), compile: vi.fn<typeof compile>().mockResolvedValue(success),
+    ensurePort: vi.fn(async () => port), ports: { acquire: vi.fn(async () => lease), current: vi.fn(() => port) },
+    uploader: { upload: vi.fn<Uploader["upload"]>().mockResolvedValue(undefined) }, download: vi.fn(),
+    ui: { setBusy: vi.fn(), setMarkers: vi.fn(), revealLine: vi.fn(), report: vi.fn(), output: {
+      show: vi.fn(), clear: vi.fn(), append: vi.fn(), setSizes: vi.fn(), setCancel: vi.fn(),
+    } },
+  };
+  return { services, build: createBuildActions(services), lease };
+}
+it("chooses a port in the click, compiles with platform token and warnings, then releases the upload lease", async () => {
+  const { services: s, build, lease } = setup();
+  s.uploader.upload.mockImplementation(async (_lease, _board, _files, progress) => { progress(1, 1, "verify"); });
+  const done = build.upload();
+  expect(s.ensurePort).toHaveBeenCalledOnce();
+  expect(s.compile).not.toHaveBeenCalled();
+  await done;
+  expect(s.compile).toHaveBeenCalledWith({ boardId: "uno-r3", boardOptions: {}, warnings: "more",
+    sketch: "Blink", files: s.store.get().files }, expect.objectContaining({ getToken: s.getToken }));
+  expect(s.ports.acquire).toHaveBeenCalledWith("upload");
+  expect(s.uploader.upload).toHaveBeenCalledWith(lease, s.board, [hex], expect.any(Function));
+  expect(lease.release).toHaveBeenCalledOnce();
+  expect(s.ui.output.setSizes).toHaveBeenCalledWith(success.size);
+  expect(s.ui.setBusy.mock.calls).toEqual([[true], [false]]);
+});
+it("reports unavailable compilation synchronously without asking for a port or starting an upload", async () => {
+  const { services: s, build } = setup();
+  s.canCompile.mockReturnValue(false);
+  const done = build.upload();
+  expect(s.ui.report).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("平台") }));
+  expect(s.ensurePort).not.toHaveBeenCalled();
+  await done;
+  expect(s.compile).not.toHaveBeenCalled();
+  expect(s.ports.acquire).not.toHaveBeenCalled();
+});
+it("reuses the successful artifact offline and verifies again after sketch or warning changes", async () => {
+  const { services: s, build } = setup();
+  await build.verify();
+  s.canCompile.mockReturnValue(false);
+  await build.verify();
+  await build.upload();
+  await build.export();
+  expect(s.compile).toHaveBeenCalledOnce();
+  expect(s.download).toHaveBeenCalledWith(hex.name, hex.data, "application/octet-stream");
+  s.store.setContent("Blink.ino", "changed");
+  s.ensurePort.mockClear();
+  await build.upload();
+  expect(s.ensurePort).not.toHaveBeenCalled();
+  await build.export();
+  expect(s.download).toHaveBeenCalledTimes(1);
+  expect(s.ui.report).toHaveBeenCalledWith(expect.any(Error));
+  s.canCompile.mockReturnValue(true);
+  await build.export();
+  s.warnings.mockReturnValue("all");
+  await build.export();
+  expect(s.compile).toHaveBeenCalledTimes(3);
+  expect(s.download).toHaveBeenCalledTimes(3);
+});
+it("reports compiler diagnostics, markers and jumps, and stops the upload", async () => {
+  const { services: s, build } = setup();
+  const diag = { file: "Blink.ino", line: 3, column: 2, severity: "error", message: "'led' was not declared in this scope" } as const;
+  s.compile.mockResolvedValue({ status: "error", code: "COMPILE_ERROR", errors: [diag], message: "", log: "" });
+  await build.upload();
+  expect(s.ports.acquire).not.toHaveBeenCalled();
+  expect(s.ui.setMarkers).toHaveBeenCalledWith("Blink.ino", [diag]);
+  const row = s.ui.output.append.mock.calls.find(([text]) => text.includes(diag.message))!;
+  row[2]();
+  expect(s.ui.revealLine).toHaveBeenCalledWith("Blink.ino", 3);
+  expect(s.ui.output.append).toHaveBeenCalledWith(expect.stringContaining("名稱尚未宣告"), "error");
+});
+it("suppresses stale results after a change and ignores overlapping requests", async () => {
+  const { services: s, build } = setup();
+  let finish!: (value: CompileResponse) => void;
+  s.compile.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const pending = build.verify();
+  await build.upload();
+  expect(s.ensurePort).not.toHaveBeenCalled();
+  s.store.setContent("Blink.ino", "// newer");
+  build.changed();
+  expect(s.compile.mock.calls[0][1].signal?.aborted).toBe(true);
+  finish(success);
+  await pending;
+  expect(s.ui.output.setSizes).not.toHaveBeenCalled();
+  expect(s.ui.setBusy).toHaveBeenLastCalledWith(false);
+});
+it("cancels verification and never uploads after a disconnect or lease mismatch", async () => {
+  const { services: s, build, lease } = setup();
+  let reply!: (result: CompileResponse) => void;
+  s.compile.mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
+  const pending = build.verify();
+  s.ui.output.setCancel.mock.calls[0][0]();
+  await pending;
+  expect(s.ui.setBusy).toHaveBeenLastCalledWith(false);
+  reply(success);
+  expect(s.ui.output.setSizes).not.toHaveBeenCalled();
+  s.ports.acquire.mockResolvedValueOnce({ ...lease, port: new EventTarget() as SerialPort });
+  await build.upload();
+  expect(s.uploader.upload).not.toHaveBeenCalled();
+  expect(lease.release).toHaveBeenCalledOnce();
+  s.ports.current.mockReturnValue(new EventTarget() as SerialPort);
+  await build.upload();
+  expect(s.ports.acquire).toHaveBeenCalledTimes(1);
+});
+it("releases on a failed transfer and retries without compiling again", async () => {
+  const { services: s, build, lease } = setup();
+  s.uploader.upload.mockRejectedValueOnce(new UploadError("CHIP_MISMATCH"));
+  await build.upload();
+  expect(s.ui.report).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("晶片簽章") }));
+  expect(lease.release).toHaveBeenCalledOnce();
+  await build.upload();
+  expect(s.compile).toHaveBeenCalledOnce();
+  expect(s.uploader.upload).toHaveBeenCalledTimes(2);
+});

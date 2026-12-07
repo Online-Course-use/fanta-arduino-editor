@@ -1,0 +1,347 @@
+[
+  {
+    "id": "01.Basics/AnalogReadSerial",
+    "category": "01.Basics",
+    "name": "AnalogReadSerial"
+  },
+  {
+    "id": "01.Basics/BareMinimum",
+    "category": "01.Basics",
+    "name": "BareMinimum"
+  },
+  {
+    "id": "01.Basics/Blink",
+    "category": "01.Basics",
+    "name": "Blink"
+  },
+  {
+    "id": "01.Basics/DigitalReadSerial",
+    "category": "01.Basics",
+    "name": "DigitalReadSerial"
+  },
+  {
+    "id": "01.Basics/Fade",
+    "category": "01.Basics",
+    "name": "Fade"
+  },
+  {
+    "id": "01.Basics/ReadAnalogVoltage",
+    "category": "01.Basics",
+    "name": "ReadAnalogVoltage"
+  },
+  {
+    "id": "02.Digital/BlinkWithoutDelay",
+    "category": "02.Digital",
+    "name": "BlinkWithoutDelay"
+  },
+  {
+    "id": "02.Digital/Button",
+    "category": "02.Digital",
+    "name": "Button"
+  },
+  {
+    "id": "02.Digital/Debounce",
+    "category": "02.Digital",
+    "name": "Debounce"
+  },
+  {
+    "id": "02.Digital/DigitalInputPullup",
+    "category": "02.Digital",
+    "name": "DigitalInputPullup"
+  },
+  {
+    "id": "02.Digital/StateChangeDetection",
+    "category": "02.Digital",
+    "name": "StateChangeDetection"
+  },
+  {
+    "id": "02.Digital/toneKeyboard",
+    "category": "02.Digital",
+    "name": "toneKeyboard"
+  },
+  {
+    "id": "02.Digital/toneMelody",
+    "category": "02.Digital",
+    "name": "toneMelody"
+  },
+  {
+    "id": "02.Digital/toneMultiple",
+    "category": "02.Digital",
+    "name": "toneMultiple"
+  },
+  {
+    "id": "02.Digital/tonePitchFollower",
+    "category": "02.Digital",
+    "name": "tonePitchFollower"
+  },
+  {
+    "id": "03.Analog/AnalogInOutSerial",
+    "category": "03.Analog",
+    "name": "AnalogInOutSerial"
+  },
+  {
+    "id": "03.Analog/AnalogInput",
+    "category": "03.Analog",
+    "name": "AnalogInput"
+  },
+  {
+    "id": "03.Analog/Calibration",
+    "category": "03.Analog",
+    "name": "Calibration"
+  },
+  {
+    "id": "03.Analog/Fading",
+    "category": "03.Analog",
+    "name": "Fading"
+  },
+  {
+    "id": "03.Analog/Smoothing",
+    "category": "03.Analog",
+    "name": "Smoothing"
+  },
+  {
+    "id": "04.Communication/ASCIITable",
+    "category": "04.Communication",
+    "name": "ASCIITable"
+  },
+  {
+    "id": "04.Communication/Dimmer",
+    "category": "04.Communication",
+    "name": "Dimmer"
+  },
+  {
+    "id": "04.Communication/Graph",
+    "category": "04.Communication",
+    "name": "Graph"
+  },
+  {
+    "id": "04.Communication/Midi",
+    "category": "04.Communication",
+    "name": "Midi"
+  },
+  {
+    "id": "04.Communication/PhysicalPixel",
+    "category": "04.Communication",
+    "name": "PhysicalPixel"
+  },
+  {
+    "id": "04.Communication/ReadASCIIString",
+    "category": "04.Communication",
+    "name": "ReadASCIIString"
+  },
+  {
+    "id": "04.Communication/SerialCallResponse",
+    "category": "04.Communication",
+    "name": "SerialCallResponse"
+  },
+  {
+    "id": "04.Communication/SerialCallResponseASCII",
+    "category": "04.Communication",
+    "name": "SerialCallResponseASCII"
+  },
+  {
+    "id": "04.Communication/SerialEvent",
+    "category": "04.Communication",
+    "name": "SerialEvent"
+  },
+  {
+    "id": "04.Communication/VirtualColorMixer",
+    "category": "04.Communication",
+    "name": "VirtualColorMixer"
+  },
+  {
+    "id": "05.Control/Arrays",
+    "category": "05.Control",
+    "name": "Arrays"
+  },
+  {
+    "id": "05.Control/ForLoopIteration",
+    "category": "05.Control",
+    "name": "ForLoopIteration"
+  },
+  {
+    "id": "05.Control/IfStatementConditional",
+    "category": "05.Control",
+    "name": "IfStatementConditional"
+  },
+  {
+    "id": "05.Control/WhileStatementConditional",
+    "category": "05.Control",
+    "name": "WhileStatementConditional"
+  },
+  {
+    "id": "05.Control/switchCase",
+    "category": "05.Control",
+    "name": "switchCase"
+  },
+  {
+    "id": "05.Control/switchCase2",
+    "category": "05.Control",
+    "name": "switchCase2"
+  },
+  {
+    "id": "06.Sensors/ADXL3xx",
+    "category": "06.Sensors",
+    "name": "ADXL3xx"
+  },
+  {
+    "id": "06.Sensors/Knock",
+    "category": "06.Sensors",
+    "name": "Knock"
+  },
+  {
+    "id": "06.Sensors/Memsic2125",
+    "category": "06.Sensors",
+    "name": "Memsic2125"
+  },
+  {
+    "id": "06.Sensors/Ping",
+    "category": "06.Sensors",
+    "name": "Ping"
+  },
+  {
+    "id": "07.Display/RowColumnScanning",
+    "category": "07.Display",
+    "name": "RowColumnScanning"
+  },
+  {
+    "id": "07.Display/barGraph",
+    "category": "07.Display",
+    "name": "barGraph"
+  },
+  {
+    "id": "08.Strings/CharacterAnalysis",
+    "category": "08.Strings",
+    "name": "CharacterAnalysis"
+  },
+  {
+    "id": "08.Strings/StringAdditionOperator",
+    "category": "08.Strings",
+    "name": "StringAdditionOperator"
+  },
+  {
+    "id": "08.Strings/StringAppendOperator",
+    "category": "08.Strings",
+    "name": "StringAppendOperator"
+  },
+  {
+    "id": "08.Strings/StringCaseChanges",
+    "category": "08.Strings",
+    "name": "StringCaseChanges"
+  },
+  {
+    "id": "08.Strings/StringCharacters",
+    "category": "08.Strings",
+    "name": "StringCharacters"
+  },
+  {
+    "id": "08.Strings/StringComparisonOperators",
+    "category": "08.Strings",
+    "name": "StringComparisonOperators"
+  },
+  {
+    "id": "08.Strings/StringConstructors",
+    "category": "08.Strings",
+    "name": "StringConstructors"
+  },
+  {
+    "id": "08.Strings/StringIndexOf",
+    "category": "08.Strings",
+    "name": "StringIndexOf"
+  },
+  {
+    "id": "08.Strings/StringLength",
+    "category": "08.Strings",
+    "name": "StringLength"
+  },
+  {
+    "id": "08.Strings/StringLengthTrim",
+    "category": "08.Strings",
+    "name": "StringLengthTrim"
+  },
+  {
+    "id": "08.Strings/StringReplace",
+    "category": "08.Strings",
+    "name": "StringReplace"
+  },
+  {
+    "id": "08.Strings/StringStartsWithEndsWith",
+    "category": "08.Strings",
+    "name": "StringStartsWithEndsWith"
+  },
+  {
+    "id": "08.Strings/StringSubstring",
+    "category": "08.Strings",
+    "name": "StringSubstring"
+  },
+  {
+    "id": "08.Strings/StringToInt",
+    "category": "08.Strings",
+    "name": "StringToInt"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p02_SpaceshipInterface",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p02_SpaceshipInterface"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p03_LoveOMeter",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p03_LoveOMeter"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p04_ColorMixingLamp",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p04_ColorMixingLamp"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p05_ServoMoodIndicator",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p05_ServoMoodIndicator"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p06_LightTheremin",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p06_LightTheremin"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p07_Keyboard",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p07_Keyboard"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p08_DigitalHourglass",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p08_DigitalHourglass"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p09_MotorizedPinwheel",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p09_MotorizedPinwheel"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p10_Zoetrope",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p10_Zoetrope"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p11_CrystalBall",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p11_CrystalBall"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p12_KnockLock",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p12_KnockLock"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p14_TweakTheArduinoLogo",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p14_TweakTheArduinoLogo"
+  },
+  {
+    "id": "10.StarterKit_BasicKit/p15_HackingButtons",
+    "category": "10.StarterKit_BasicKit",
+    "name": "p15_HackingButtons"
+  }
+]

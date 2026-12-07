@@ -99,6 +99,10 @@ export class SerialLink {
     return this.closing;
   }
 
+  interrupt(): void {
+    this.stop();
+  }
+
   private readonly onDisconnect = () => {
     this.stop();
   };
@@ -157,9 +161,10 @@ export class SerialLink {
   }
 
   private async release(): Promise<void> {
+    const interrupted = this.stopped.signal.aborted;
     this.stop();
     this.port.removeEventListener("disconnect", this.onDisconnect);
-    await this.reader?.cancel().catch(() => {});
+    await Promise.allSettled([this.reader?.cancel(), interrupted ? this.writer?.abort() : undefined]);
     this.reader?.releaseLock();
     this.writer?.releaseLock();
     if (this.opened) await this.port.close().catch(() => {});

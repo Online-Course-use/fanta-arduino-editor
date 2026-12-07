@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { importPKCS8, SignJWT } from "jose";
+import { decodeJwt, importPKCS8, SignJWT } from "jose";
 
 const tokenPath = "/api/harness-token";
+const embedPath = "/api/harness-embed-token";
 const compilePath = "/api/compile";
 
 export type CompileHandler = (request: Request) => Promise<Response>;
 
-export function createTokenIssuer(pem: string | undefined): () => Promise<string> {
+export function createTokenIssuer(
+  pem: string | undefined, audience: "fanta-arduino-compile" | "fanta-arduino-editor" = "fanta-arduino-compile",
+): () => Promise<string> {
   let key: ReturnType<typeof importPKCS8> | undefined;
   return async () => {
     if (!pem?.trim()) throw new Error("Missing harness signing key");
@@ -16,7 +19,7 @@ export function createTokenIssuer(pem: string | undefined): () => Promise<string
     const now = Math.floor(Date.now() / 1000);
     return new SignJWT({})
       .setProtectedHeader({ alg: "ES256" })
-      .setAudience("fanta-arduino-compile")
+      .setAudience(audience)
       .setSubject(randomUUID())
       .setJti(randomUUID())
       .setIssuedAt(now)
@@ -49,6 +52,7 @@ export function proxyCompileTo(deployedOrigin: string): CompileHandler {
 
 interface HarnessRoutes {
   issueToken: () => Promise<string>;
+  issueEmbedToken?: () => Promise<string>;
   compile: CompileHandler;
 }
 
@@ -66,9 +70,13 @@ export async function handleHarnessRequest(request: Request, routes: HarnessRout
     return Response.json({ message: "此端點只接受 POST。" }, { status: 405, headers: { Allow: "POST" } });
   }
 
-  if (url.pathname === tokenPath) {
+  if (url.pathname === tokenPath || url.pathname === embedPath) {
     try {
-      return Response.json({ token: await routes.issueToken() }, { headers: { "Cache-Control": "no-store" } });
+      const issue = url.pathname === embedPath ? routes.issueEmbedToken : routes.issueToken;
+      if (!issue) throw new Error("Missing token issuer");
+      const token = await issue();
+      const expiresAt = decodeJwt(token).exp! * 1000;
+      return Response.json({ token, expiresAt }, { headers: { "Cache-Control": "no-store" } });
     } catch {
       return Response.json({ message: "無法簽發測試權杖，請檢查本機測試私鑰設定。" }, { status: 500 });
     }
@@ -91,7 +99,7 @@ const forwardedResponseHeaders = ["content-type", "retry-after", "allow"];
 export function harnessMiddleware(routes: HarnessRoutes) {
   return (incoming: IncomingMessage, outgoing: ServerResponse, next: () => void): void => {
     const path = (incoming.url ?? "").split("?", 1)[0];
-    if (path !== tokenPath && path !== compilePath) {
+    if (path !== tokenPath && path !== embedPath && path !== compilePath) {
       next();
       return;
     }

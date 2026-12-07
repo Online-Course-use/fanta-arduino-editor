@@ -6,6 +6,8 @@ import { getUploader } from "../../src/upload/index.js";
 import { parseIntelHex } from "../../src/upload/intel-hex.js";
 import { CMD, sync, writeAndVerify } from "../../src/upload/stk500v1.js";
 import { TestPort } from "../serial/test-port.js";
+import { TestSerial } from "../serial/test-serial.js";
+import { createMonitor, createPortManager } from "../../src/serial/index.js";
 
 const board = getBoard("uno-r3")!;
 const { maxBytes, pageSize } = board.uploadOptions;
@@ -110,6 +112,26 @@ describe("Intel HEX", () => {
 
 describe("STK500v1 uploader through a simulated bootloader", () => {
   const uploader = getUploader(board);
+
+  it("監控開著可直接上傳，完成後恢復；隱藏時會中斷上傳並釋放埠", async () => {
+    const { port } = simulateBootloader();
+    const ports = createPortManager(new TestSerial([port]), [board]);
+    await ports.choose();
+    const monitor = createMonitor(ports);
+    await monitor.start(9600);
+    const lease = await ports.acquire("upload");
+    await uploader.upload(lease, board, [artifact], vi.fn());
+    await lease.release();
+    expect(port.openCount).toBe(3);
+    expect(port.readable?.locked).toBe(true);
+    const next = await ports.acquire("upload");
+    const uploading = expect(uploader.upload(next.port, board, [artifact], vi.fn())).rejects.toMatchObject({ code: "UPLOAD_INTERRUPTED" });
+    await ports.releaseAll();
+    await uploading;
+    await next.release();
+    expect(port.closeCount).toBe(4);
+    expect(port.readable).toBeNull();
+  });
 
   it("retries an unanswered sync and distinguishes a bootloader that never replies", async () => {
     const transport = {

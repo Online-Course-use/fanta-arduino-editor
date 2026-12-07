@@ -2,6 +2,8 @@ import type { BoardConfig } from "../../boards/index.js";
 import type { CompileArtifact } from "../../shared/compile-contract.js";
 import { validateSketch } from "../../shared/sketch-rules.js";
 import { SerialLink } from "../serial/serial-link.js";
+import { usePort } from "../serial/port-access.js";
+import type { PortLease } from "../serial/port-manager.js";
 import type { SerialPort } from "../serial/types.js";
 import { UploadError } from "./errors.js";
 import { parseIntelHex } from "./intel-hex.js";
@@ -12,7 +14,7 @@ export { UploadError } from "./errors.js";
 export type { Progress } from "./stk500v1.js";
 
 export interface Uploader {
-  upload(port: SerialPort, board: BoardConfig, files: readonly CompileArtifact[], onProgress: Progress): Promise<void>;
+  upload(port: SerialPort | PortLease, board: BoardConfig, files: readonly CompileArtifact[], onProgress: Progress): Promise<void>;
 }
 
 function parseArtifact(files: readonly CompileArtifact[], maxBytes: number): Uint8Array {
@@ -39,20 +41,25 @@ function parseArtifact(files: readonly CompileArtifact[], maxBytes: number): Uin
 }
 
 const stk500v1: Uploader = {
-  async upload(port, board, files, onProgress) {
+  async upload(target, board, files, onProgress) {
     const image = parseArtifact(files, board.uploadOptions.maxBytes);
-    const link = new SerialLink(port);
-    try {
-      await link.open(board.uploadOptions.baud);
-      await link.resetUno();
-      await sync(link);
-      await writeAndVerify(link, image, board.uploadOptions, onProgress);
-    } catch (error) {
-      if (error instanceof UploadError) throw error;
-      throw new UploadError("UPLOAD_INTERRUPTED");
-    } finally {
-      await link.close();
-    }
+    await usePort(target, "upload", async (port, signal) => {
+      const link = new SerialLink(port);
+      const interrupt = () => link.interrupt();
+      signal.addEventListener("abort", interrupt, { once: true });
+      try {
+        await link.open(board.uploadOptions.baud);
+        await link.resetUno();
+        await sync(link);
+        await writeAndVerify(link, image, board.uploadOptions, onProgress);
+      } catch (error) {
+        if (error instanceof UploadError) throw error;
+        throw new UploadError("UPLOAD_INTERRUPTED");
+      } finally {
+        signal.removeEventListener("abort", interrupt);
+        await link.close();
+      }
+    });
   },
 };
 
