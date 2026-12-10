@@ -1,16 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
-import { APIError, Sandbox, StreamError, type NetworkPolicy, type Session } from "@vercel/sandbox";
+import { APIError, Sandbox, StreamError, type Session } from "@vercel/sandbox";
 import { CompileProblem } from "./problem.js";
 import {
   compileArgs, COMPILE_TIMEOUT_MS, MAX_CLI_OUTPUT_BYTES, MAX_HEX_BYTES,
-  type CompileRunner, type RunnerCommandOutput, type RunnerPaths,
+  sandboxPaths, type CompileRunner, type RunnerCommandOutput,
 } from "./runner.js";
 
 const ARDUINO_HOST = "downloads.arduino.cc";
 const ARDUINO_PROBE_URL = "https://" + ARDUINO_HOST + "/";
 const DIRECT_PROBE_URL = "https://1.1.1.1/";
-const LIBRARY_NETWORK: NetworkPolicy = { allow: [ARDUINO_HOST] };
 const CLI_ENV = {
   ARDUINO_DIRECTORIES_USER: "/work/sketchbook",
   ARDUINO_LOCALE: "en",
@@ -29,7 +28,7 @@ interface SandboxCommand {
   stdout?: Writable;
   stderr?: Writable;
 }
-type SandboxSession = Pick<Session, "networkPolicy" | "update" | "writeFiles" | "readFile"> & {
+type SandboxSession = Pick<Session, "networkPolicy" | "writeFiles" | "readFile"> & {
   runCommand(command: SandboxCommand): Promise<{ exitCode: number }>;
 };
 type ActiveSandboxSession = SandboxSession & Pick<Session, "stop">;
@@ -72,17 +71,16 @@ function probe(session: SandboxSession, url: string, signal: AbortSignal, timeou
 }
 
 async function runCli(session: SandboxSession, args: string[], timeoutMs: number, signal: AbortSignal):
-  Promise<RunnerCommandOutput & { stderr: string }> {
+  Promise<RunnerCommandOutput> {
   const limited = new AbortController();
   const commandSignal = AbortSignal.any([signal, limited.signal]);
   const stdout: Buffer[] = [];
-  const stderr: Buffer[] = [];
   let bytes = 0;
-  const capture = (chunks: Buffer[]) => new Writable({
+  const capture = (chunks?: Buffer[]) => new Writable({
     write(chunk: Buffer, _encoding, callback) {
       bytes += chunk.length;
       if (bytes > MAX_CLI_OUTPUT_BYTES) limited.abort();
-      else chunks.push(chunk);
+      else chunks?.push(chunk);
       callback();
     },
   });
@@ -91,7 +89,7 @@ async function runCli(session: SandboxSession, args: string[], timeoutMs: number
   try {
     const { exitCode } = await session.runCommand({
       cmd: "arduino-cli", args, env: CLI_ENV, timeoutMs, signal: commandSignal,
-      stdout: capture(stdout), stderr: capture(stderr),
+      stdout: capture(stdout), stderr: capture(),
     });
     if (!limited.signal.aborted) {
       if (exitCode === 137) {
@@ -101,19 +99,12 @@ async function runCli(session: SandboxSession, args: string[], timeoutMs: number
       return {
         exitCode,
         stdout: Buffer.concat(stdout).toString("utf8"),
-        stderr: Buffer.concat(stderr).toString("utf8"),
       };
     }
   } catch (error) {
     if (!limited.signal.aborted) throw error;
   }
-  return { exitCode: 1, stdout: "", stderr: "", outputLimited: true };
-}
-
-function installationFailure(stderr: string, stdout: string): CompileProblem {
-  const message = stderr + "\n" + stdout;
-  const missing = /^Error installing [^:\r\n]+: Library '[^'\r\n]+' not found[.!]?[ \t]*$/im;
-  return new CompileProblem(missing.test(message) ? "LIBRARY_NOT_FOUND" : "BUSY");
+  return { exitCode: 1, stdout: "", outputLimited: true };
 }
 
 async function readHex(session: SandboxSession, path: string, signal: AbortSignal): Promise<string> {
@@ -163,40 +154,26 @@ async function recoverUnconfirmedSandbox(provider: SandboxProvider, name: string
 export function createSandboxRunner(image: string | undefined, provider: SandboxProvider = sdk): CompileRunner {
   return async (input, timing, deferCleanup) => {
     if (!image) throw new CompileProblem("INTERNAL_ERROR");
-    const paths: RunnerPaths = {
-      sketch: "/work/src/" + input.sketch,
-      cache: "/work/cache",
-      output: "/work/out",
-      libraries: ["/work/sketchbook/libraries"],
-    };
+    const paths = sandboxPaths(input.sketch);
     const name = "compile-" + randomUUID();
-    const signal = AbortSignal.timeout(90_000);
+    // A late lock takeover shares the 120 s HTTP budget with its wait and cleanup.
+    const timeout = Math.min(90_000, 105_000 - (timing?.elapsedMs() ?? 0));
+    if (timeout <= 0) throw new CompileProblem("BUSY");
+    const signal = AbortSignal.timeout(timeout);
     let sandbox: CreatedSandbox | undefined;
     let session: ActiveSandboxSession | undefined;
 
     try {
       timing?.begin("create");
       sandbox = await provider.create({
-        name, image, region: "hnd1", resources: { vcpus: 1 }, persistent: false, timeout: 90_000,
-        networkPolicy: input.libraries.length ? LIBRARY_NETWORK : "deny-all",
+        name, image, region: "hnd1", resources: { vcpus: 1 }, persistent: false, timeout,
+        networkPolicy: "deny-all",
         signal,
       });
       // Pin all sketch operations to the same session so the SDK cannot resume a new one.
       session = sandbox.currentSession();
 
-      if (input.libraries.length) {
-        timing?.begin("install");
-        const online = await probe(session, ARDUINO_PROBE_URL, signal, 3);
-        if (online.exitCode !== 0) throw new CompileProblem("BUSY");
-        for (const { name, version } of input.libraries) {
-          const install = await runCli(session, ["lib", "install", "--no-deps", name + "@" + version], 20_000, signal);
-          if (install.outputLimited) return { ...install, paths };
-          if (install.exitCode !== 0) throw installationFailure(install.stderr, install.stdout);
-        }
-      }
-
       timing?.begin("network");
-      if (input.libraries.length) await session.update({ networkPolicy: "deny-all" }, { signal });
       if (session.networkPolicy !== "deny-all") throw new CompileProblem("BUSY");
       const probeStart = performance.now();
       const probes = await Promise.all([
@@ -224,7 +201,8 @@ export function createSandboxRunner(image: string | undefined, provider: Sandbox
       }
       return { exitCode, stdout, outputLimited, hex, paths };
     } catch (error) {
-      throw signal.aborted ? new CompileProblem("TIMEOUT") : sandboxProblems(error);
+      if (signal.aborted) throw new CompileProblem(timeout < 90_000 ? "BUSY" : "TIMEOUT");
+      throw sandboxProblems(error);
     } finally {
       if (deferCleanup) timing?.end();
       else timing?.begin("cleanup");

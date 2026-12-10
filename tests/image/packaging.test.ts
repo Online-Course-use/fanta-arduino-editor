@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { avrPackage } from "../../src/boards/package.js";
 
 const project = new URL("../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, project), "utf8").replace(/\r\n/g, "\n");
@@ -32,24 +33,17 @@ describe("Arduino AVR image", () => {
     expect(dockerfile).toContain("ARDUINO_CLI_VERSION=1.5.1");
     expect(dockerfile).toContain("ARDUINO_CLI_SHA256=28a8e119c498a25607821c36cb2dc49e8463941b261a0d99091baa7bc692dd2b");
     expect(dockerfile).toContain("ARDUINO_AVR_VERSION=1.8.8");
+    expect(dockerfile).toContain("ARDUINO_AVR_VERSION=" + avrPackage.version + " ");
+    expect(avrPackage.board.verified).toBe(true);
     expect(dockerfile).toContain("sha256sum --check --strict");
     expect(dockerfile.indexOf("sha256sum --check")).toBeLessThan(dockerfile.indexOf("tar -xzf"));
     expect(dockerfile).toContain('core install "arduino:avr@$ARDUINO_AVR_VERSION"');
   });
 
   it("pins every library and smoke-compiles a sketch for each manifest entry", () => {
-    expect(libraries.map(([name, version]) => [name, version])).toEqual([
-      ["Servo", "1.3.0"],
-      ["Stepper", "1.1.3"],
-      ["LiquidCrystal", "1.0.7"],
-      ["LiquidCrystal I2C", "1.1.2"],
-      ["DHT sensor library", "1.4.7"],
-      ["Adafruit Unified Sensor", "1.1.15"],
-      ["Adafruit NeoPixel", "1.15.6"],
-      ["LedControl", "1.0.6"],
-      ["NewPing", "1.9.7"],
-      ["IRremote", "4.7.1"],
-    ]);
+    const catalog = JSON.parse(read("src/libraries/catalog.json")) as { name: string; version: string; header: string }[];
+    expect(libraries.length).toBeGreaterThan(0);
+    expect(catalog.map(({ name, version, header }) => [name, version, header])).toEqual(libraries);
     for (const [, , header] of libraries) {
       expect(smoke).toContain(header + ")");
     }

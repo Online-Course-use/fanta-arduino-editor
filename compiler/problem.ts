@@ -6,6 +6,7 @@ const messages: Record<ProblemCode, string> = {
   INVALID_SKETCH: "草稿格式無效。",
   UNKNOWN_BOARD: "找不到指定的開發板。",
   LIBRARY_NOT_FOUND: "找不到指定版本的函式庫。",
+  LIBRARY_NOT_AVAILABLE: "此環境未提供指定的函式庫版本。",
   TOKEN_EXPIRED: "編譯權杖已過期。",
   INVALID_TOKEN: "編譯權杖無效。",
   FORBIDDEN_ORIGIN: "此來源無法使用編譯服務。",

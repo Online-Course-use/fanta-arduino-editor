@@ -6,10 +6,11 @@ export interface Settings {
   fontSize: number;
   language: Locale;
   warnings: CompileWarnings;
+  liveDiagnostics?: boolean;
   panelHeight?: number; // Pixels after an explicit resize; otherwise use the responsive default.
 }
 
-const defaults: Settings = { theme: "light", fontSize: 14, language: "zh-TW", warnings: "default" };
+const defaults: Settings = { theme: "light", fontSize: 14, language: "zh-TW", warnings: "default", liveDiagnostics: false };
 const storageKey = "fanta-arduino-editor.settings.v1";
 export const minFontSize = 10;
 export const maxFontSize = 32;
@@ -22,6 +23,7 @@ function normalize(input: Partial<Settings>, previous: Settings): Settings {
     fontSize: typeof fontSize === "number" && Number.isInteger(fontSize) &&
       fontSize >= minFontSize && fontSize <= maxFontSize ? fontSize : previous.fontSize,
     warnings: warnings && ["none", "default", "more", "all"].includes(warnings) ? warnings : previous.warnings,
+    liveDiagnostics: typeof input.liveDiagnostics === "boolean" ? input.liveDiagnostics : previous.liveDiagnostics,
     panelHeight: typeof panelHeight === "number" && Number.isSafeInteger(panelHeight) && panelHeight > 0
       ? panelHeight : previous.panelHeight,
   };

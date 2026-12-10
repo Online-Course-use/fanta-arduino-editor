@@ -88,7 +88,8 @@ export function createMonitor(ports: PortManager): MonitorSession {
     return result;
   }
   function notify(next: MonitorState, key?: SerialErrorKey) {
-    if (next === state && detail === key) return;
+    // Every newly opened reader begins a fresh stream, including baud-rate changes.
+    if (next !== "running" && next === state && detail === key) return;
     state = next;
     detail = key;
     for (const listener of stateListeners) listener(next, key);

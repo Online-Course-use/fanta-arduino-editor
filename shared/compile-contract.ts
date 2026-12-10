@@ -47,6 +47,7 @@ export const COMPILE_ERROR_HTTP_STATUS = {
   INVALID_SKETCH: 400,
   UNKNOWN_BOARD: 400,
   LIBRARY_NOT_FOUND: 400,
+  LIBRARY_NOT_AVAILABLE: 400,
   TOKEN_EXPIRED: 401,
   INVALID_TOKEN: 401,
   FORBIDDEN_ORIGIN: 403,
@@ -79,7 +80,11 @@ export type CompileFailure = CompileFailureDetails & (
       retryAfterSeconds: number;
     }
   | {
-      code: Exclude<CompileErrorCode, "COMPILE_ERROR" | "RATE_LIMITED">;
+      code: "BUSY";
+      retryAfterSeconds?: number;
+    }
+  | {
+      code: Exclude<CompileErrorCode, "COMPILE_ERROR" | "RATE_LIMITED" | "BUSY">;
       retryAfterSeconds?: never;
     }
 );

@@ -94,6 +94,19 @@ body { font-family: "Source Sans 3", "Segoe UI", "Microsoft JhengHei", sans-seri
   .monitor-log { grid-area: log; }
 }
 .monitor-controls [role="status"] { margin-inline-start: auto; }
+.monitor-panel[data-view="plotter"] {
+  grid-template: "controls" auto "chart" minmax(0, 1fr) / minmax(0, 1fr);
+}
+.monitor-panel[data-view="plotter"] .monitor-controls { grid-area: controls; }
+.plot-controls, .plot-legend, .plot-controls label { display: inline-flex; align-items: center; gap: 6px; }
+.plot-controls { padding-right: 6px; }
+.plot-controls button[aria-pressed="true"] { background: var(--accent); color: var(--canvas); }
+.plot-trace { border-bottom: 2px solid var(--trace-color); }
+.plot-value { font-variant-numeric: tabular-nums; color: var(--muted); }
+.plot-surface { grid-area: chart; min-height: 0; min-width: 0; position: relative; overflow: hidden;
+  background: var(--canvas); color: var(--text); }
+.plot-surface > .uplot { position: absolute; inset: 0; }
+.plot-empty { display: grid; place-content: center; height: 100%; color: var(--muted); }
 .sizes { margin-inline-start: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
 .output-log { overflow: auto; background: #101618; color: #e3e9e9; padding: 8px 12px;
   font: 13px/1.55 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -1,4 +1,5 @@
 import { COMPILE_ERROR_HTTP_STATUS } from "../../shared/compile-contract.js";
+import { locale, t } from "../i18n/index.js";
 import type {
   CompileArtifact, CompileDiagnostic, CompileErrorCode,
   CompileFailure, CompileRequest, CompileResponse,
@@ -10,6 +11,7 @@ interface CompileOptions {
   getToken: TokenProvider;
   signal?: AbortSignal;
   onBusy?: (retryInMs: number) => void;
+  retry?: boolean;
 }
 
 const busyBackoffMs = [500, 1000];
@@ -60,6 +62,7 @@ export function isCompileResponse(value: unknown, status: number): value is Comp
   ) return false;
 
   if (value.code === "RATE_LIMITED") return isCount(value.retryAfterSeconds);
+  if (value.code === "BUSY") return value.retryAfterSeconds === undefined || isCount(value.retryAfterSeconds);
   return value.retryAfterSeconds === undefined &&
     (value.code !== "COMPILE_ERROR" || value.errors.length > 0);
 }
@@ -85,6 +88,7 @@ async function readResponse(response: Response, signal?: AbortSignal): Promise<C
     result = await response.json();
   } catch {
     signal?.throwIfAborted();
+    if (response.status === 503) return { status: "error", code: "BUSY", message: "", errors: [], log: "" };
     if (response.status === 413 || response.status === 504) {
       const tooLarge = response.status === 413;
       return {
@@ -101,6 +105,8 @@ async function readResponse(response: Response, signal?: AbortSignal): Promise<C
   }
   signal?.throwIfAborted();
   if (!isCompileResponse(result, response.status)) {
+    // A gateway can send its own JSON or HTML while the sandbox service is unavailable.
+    if (response.status === 503) return { status: "error", code: "BUSY", message: "", errors: [], log: "" };
     throw new Error("編譯服務回應格式不正確，請再試一次。");
   }
   return result;
@@ -108,7 +114,7 @@ async function readResponse(response: Response, signal?: AbortSignal): Promise<C
 
 export async function compile(
   request: CompileRequest,
-  { getToken, signal, onBusy }: CompileOptions,
+  { getToken, signal, onBusy, retry = true }: CompileOptions,
 ): Promise<CompileResponse> {
   signal?.throwIfAborted();
   let token = await getToken({ refresh: false, signal });
@@ -122,7 +128,7 @@ export async function compile(
     try {
       response = await fetch("/api/compile", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Accept-Language": locale() },
         body,
         cache: "no-store",
         redirect: "error",
@@ -133,16 +139,21 @@ export async function compile(
       throw new Error("無法連上編譯服務，請檢查網路後再試一次。");
     }
 
-    if (response.status === 503 && busyRetries < busyBackoffMs.length) {
-      const delay = busyBackoffMs[busyRetries++];
-      void response.body?.cancel().catch(() => {});
-      onBusy?.(delay);
-      await wait(delay, signal);
-      continue;
-    }
-
     const result = await readResponse(response, signal);
-    if (result.status === "error" && result.code === "TOKEN_EXPIRED" && !refreshed) {
+    if (result.status === "error" && result.code === "BUSY") {
+      const header = response.headers.get("retry-after");
+      const seconds = result.retryAfterSeconds ?? (header && /^\d{1,8}$/.test(header) ? Number(header) : undefined);
+      const delay = seconds === undefined ? busyBackoffMs[busyRetries] : seconds * 1000;
+      if (retry && busyRetries < busyBackoffMs.length && delay <= 60_000) {
+        busyRetries++;
+        onBusy?.(delay);
+        await wait(delay, signal);
+        continue;
+      }
+      result.retryAfterSeconds = seconds ?? 2;
+      result.message = compileFailureMessage(result);
+    }
+    if (retry && result.status === "error" && result.code === "TOKEN_EXPIRED" && !refreshed) {
       refreshed = true;
       token = await getToken({ refresh: true, signal });
       continue;
@@ -154,9 +165,10 @@ export async function compile(
 export function compileFailureMessage(failure: CompileFailure): string {
   switch (failure.code) {
     case "RATE_LIMITED":
-      return `請等 ${failure.retryAfterSeconds} 秒再驗證或上傳。`;
+      return t("compile.rate", { seconds: failure.retryAfterSeconds });
     case "BUSY":
-      return "編譯繁忙，請稍後再試。";
+      return (locale() === "en" ? "Compiler busy. " : "編譯繁忙。") +
+        t("compile.rate", { seconds: failure.retryAfterSeconds ?? 2 });
     case "TIMEOUT":
       return timeoutMessage;
     default:

@@ -8,6 +8,8 @@ import "monaco-editor/esm/vs/editor/contrib/comment/browser/comment.js";
 import "monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching.js";
 import "monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js";
 import { fileLanguage, markerRange, type Marker } from "./diagnostics.js";
+import { registerSketchLanguage } from "./language.js";
+import { registerAutoFormat } from "./auto-format.js";
 import type { SketchFile } from "../../shared/compile-contract.js";
 import type { Settings } from "../settings/index.js";
 import { t } from "../i18n/index.js";
@@ -27,16 +29,19 @@ monaco.editor.defineTheme("camp-dark", {
 });
 
 export function createCodeEditor(container: HTMLElement, settings: Readonly<Settings>,
-  onEdit: (path: string, content: string) => void, onCursor: (line: number, column: number) => void) {
+  onEdit: (path: string, content: string) => void, onCursor: (line: number, column: number) => void,
+  onSelect?: (path: string) => void, onFormatError: (error: Error) => void = console.error) {
   const editor = monaco.editor.create(container, {
-    model: null, automaticLayout: true, minimap: { enabled: false }, scrollBeyondLastLine: false,
+    model: null, automaticLayout: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordBasedSuggestions: "off",
     autoIndent: "full", tabSize: 2, insertSpaces: true, detectIndentation: false,
     fontSize: settings.fontSize, theme: "camp-" + settings.theme, ariaLabel: t("view.editor"),
-    contextmenu: false, padding: { top: 10 }, fixedOverflowWidgets: true, renderValidationDecorations: "on",
+    contextmenu: true, padding: { top: 10 }, fixedOverflowWidgets: true, renderValidationDecorations: "on",
   });
   const models = new Map<string, { model: monaco.editor.ITextModel; syncedText: string }>();
   const views = new Map<string, monaco.editor.ICodeEditorViewState>();
+  const disposeLanguage = registerSketchLanguage(editor, models, onSelect);
   let active = "";
+  const formatter = registerAutoFormat(editor, () => active, onFormatError);
   let syncing = false;
   const changes = editor.onDidChangeModelContent(() => {
     const entry = models.get(active);
@@ -80,7 +85,7 @@ export function createCodeEditor(container: HTMLElement, settings: Readonly<Sett
     return true;
   }
   return {
-    selectedText, find,
+    selectedText, find, format: formatter.run,
     replace(query: string, replacement: string) {
       if (!query || editor.getOption(monaco.editor.EditorOption.readOnly)) return false;
       if (selectedText().toLowerCase() !== query.toLowerCase() && !find(query, false)) return false;
@@ -91,6 +96,7 @@ export function createCodeEditor(container: HTMLElement, settings: Readonly<Sett
       return changed;
     },
     sync(files: readonly SketchFile[], path: string, readonly: boolean, load?: { preserveView: boolean }) {
+      if (readonly || load || path !== active) formatter.cancel();
       syncing = true;
       try {
         if (load?.preserveView === false) {
@@ -124,11 +130,11 @@ export function createCodeEditor(container: HTMLElement, settings: Readonly<Sett
     configure(next: Readonly<Settings>) {
       editor.updateOptions({ theme: "camp-" + next.theme, fontSize: next.fontSize, ariaLabel: t("view.editor") });
     },
-    setMarkers(path: string, markers: Marker[]) {
+    setMarkers(path: string, markers: Marker[], owner: "compile" | "live" = "compile") {
       const model = models.get(path)?.model;
       if (!model) return;
       const levels = { error: monaco.MarkerSeverity.Error, warning: monaco.MarkerSeverity.Warning, note: monaco.MarkerSeverity.Info };
-      monaco.editor.setModelMarkers(model, "compile", markers.map(m => ({
+      monaco.editor.setModelMarkers(model, owner, markers.map(m => ({
         ...markerRange(m, model), message: m.message, severity: levels[m.severity],
       })));
     },
@@ -144,6 +150,8 @@ export function createCodeEditor(container: HTMLElement, settings: Readonly<Sett
     run(command: string) { editor.focus(); editor.trigger("workbench", command, undefined); },
     focus: () => editor.focus(),
     dispose() {
+      formatter.dispose();
+      disposeLanguage();
       changes.dispose();
       cursor.dispose();
       editor.dispose();

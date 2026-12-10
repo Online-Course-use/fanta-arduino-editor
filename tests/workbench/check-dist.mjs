@@ -54,5 +54,9 @@ while (pending.length) {
 const assets = readdirSync(resolve(root, "assets"));
 assert(assets.some(name => /^editor\.worker-.*\.js$/.test(name)), "Editor worker missing");
 assert(assets.some(name => /^cpp-.*\.js$/.test(name)), "C++ language chunk missing");
+assert(assets.some(name => /^format-worker-.*\.js$/.test(name)), "Format worker missing");
+const wasm = assets.find(name => /^clang-format-.*\.wasm$/.test(name));
+assert(wasm && visited.has(resolve(root, "assets", wasm)), "Referenced clang-format WASM missing");
+assert(readFileSync(resolve(root, "assets", wasm)).subarray(0, 4).equals(Buffer.from([0, 97, 115, 109])), "Invalid WASM header");
 for (const name of assets) assert(visited.has(resolve(root, "assets", name)), `Unverified asset: ${name}`);
-console.log(`Verified ${assets.length} local build assets, including the Monaco worker and C++ language.`);
+console.log(`Verified ${assets.length} local build assets, including the Monaco worker, C++ language and clang-format WASM.`);

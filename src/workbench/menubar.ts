@@ -26,7 +26,9 @@ export function createMenubar(run: (command: Command) => void, available: (comma
       const shortcut = shortcuts[cmd];
       if (shortcut) {
         const key = element("kbd");
-        key.textContent = shortcut;
+        key.textContent = cmd === "format"
+          ? (/Mac/i.test(navigator.platform) ? "⌘T" : shortcut) + " / Shift+Alt+F"
+          : shortcut;
         item.append(key);
       }
       item.onclick = () => { close(true); run(cmd); };

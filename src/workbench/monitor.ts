@@ -1,24 +1,38 @@
 import type { LineEnding, MonitorSession } from "../serial/monitor.js";
+import { createPlotter } from "../plotter/panel.js";
 import { accessible, button, element, label } from "./dom.js";
 import { isMessageKey, onLocaleChange, t } from "../i18n/index.js";
 
 const maxLineLength = 4096;
 interface LogLine { text: string; stamp: string; ended: boolean }
 
-export function createLineBuffer(limit = 10_000) {
-  const lines: LogLine[] = [];
+// Count UTF-16 code units including line breaks (at most ~4 MiB of text).
+// The independent row cap also bounds DOM nodes for a stream of empty lines.
+export function createLineBuffer(limit = 10_000, charLimit = 2 * 1024 * 1024) {
+  const lines: (LogLine | undefined)[] = [];
+  const wrapLength = Math.min(maxLineLength, Math.max(1, Math.floor((charLimit - 1) / 2)));
+  let chars = 0;
   let first = 0;
   let end = 0;
   let partial: LogLine | undefined;
   let length = 0;
   let afterCR = false;
 
+  function evict() {
+    const slot = first++ % limit;
+    const line = lines[slot]!;
+    chars -= line.text.length + Number(line.ended);
+    lines[slot] = undefined;
+  }
+  function trim() {
+    while (chars > charLimit && first + 1 < end) evict();
+  }
   function current(stamp: string) {
     if (!partial) {
+      if (end - first === limit) evict();
       partial = { text: "", stamp, ended: false };
       lines[end % limit] = partial;
       end++;
-      first = Math.max(first, end - limit);
     }
     return partial;
   }
@@ -26,11 +40,13 @@ export function createLineBuffer(limit = 10_000) {
     const line = current(stamp);
     line.text += tail;
     line.ended = true;
+    chars += tail.length + 1;
+    trim();
     partial = undefined;
     length = 0;
   }
   function formatLine(id: number, timestamps: boolean) {
-    const line = lines[id % limit];
+    const line = lines[id % limit]!;
     return (timestamps ? "[" + line.stamp + "] " : "") + line.text + (line.ended ? "\n" : "");
   }
   return {
@@ -51,7 +67,7 @@ export function createLineBuffer(limit = 10_000) {
           if (ch !== "\n" || !afterCR) finish(stamp, chunk.slice(start, offset));
           start = offset + 1;
         } else {
-          if (length === maxLineLength) {
+          if (length === wrapLength) {
             finish(stamp, chunk.slice(start, offset));
             start = offset;
           }
@@ -61,9 +77,13 @@ export function createLineBuffer(limit = 10_000) {
         afterCR = ch === "\r";
         offset += ch.length;
       }
-      if (partial) partial.text += chunk.slice(start);
+      if (partial) {
+        partial.text += chunk.slice(start);
+        chars += chunk.length - start;
+        trim();
+      }
     },
-    clear() { lines.length = 0; first = end; partial = undefined; length = 0; afterCR = false; },
+    clear() { lines.length = 0; first = end; partial = undefined; chars = length = 0; afterCR = false; },
   };
 }
 
@@ -119,6 +139,9 @@ export function createMonitorPanel(session: MonitorSession, rates: readonly numb
   const scroll = makeCheck("serial.scroll", true);
   const time = makeCheck("serial.time", false);
   let frame: number | undefined;
+  let view: "monitor" | "plotter" | null = "monitor";
+  let plot: ReturnType<typeof createPlotter> | undefined;
+  let midLine = false;
   let renderedFirst = 0;
   let renderedEnd = 0;
   let timestamps = time.input.checked;
@@ -148,8 +171,14 @@ export function createMonitorPanel(session: MonitorSession, rates: readonly numb
     if (added.length) log.append(...added);
     if (scroll.input.checked) log.scrollTop = log.scrollHeight;
   }
-  function schedule() { frame ??= requestAnimationFrame(render); }
-  const offData = session.onData(text => { buffer.append(text, new Date().toLocaleTimeString()); schedule(); });
+  function schedule() { if (view === "monitor") frame ??= requestAnimationFrame(render); }
+  const offData = session.onData(text => {
+    if (!text) return;
+    buffer.append(text, new Date().toLocaleTimeString());
+    plot?.append(text);
+    midLine = !/[\r\n]$/.test(text);
+    schedule();
+  });
   time.input.onchange = scroll.input.onchange = schedule;
   let acceptedBaud = Number(baud.value);
   baud.onchange = async () => {
@@ -162,7 +191,8 @@ export function createMonitorPanel(session: MonitorSession, rates: readonly numb
     } catch (error) { baud.value = String(acceptedBaud); report(error); }
     finally { switching = false; refresh(); }
   };
-  controls.append(toggleButton, baud, scroll.group, time.group, button("serial.clear", () => { buffer.clear(); schedule(); }), status);
+  const clearLog = button("serial.clear", () => { buffer.clear(); schedule(); });
+  controls.append(toggleButton, baud, scroll.group, time.group, clearLog, status);
   const form = element("form", "monitor-send");
   const input = element("input");
   accessible(input, "serial.input");
@@ -184,18 +214,45 @@ export function createMonitorPanel(session: MonitorSession, rates: readonly numb
     finally { sending = false; refresh(); }
   };
   function refresh() {
-    label(toggleButton, state === "running" || state === "paused" ? "serial.stop" : "serial.start");
-    status.textContent = t(`serial.${state}`) + (detail ? " · " + (isMessageKey(detail) ? t(detail) : detail) : "");
+    const prefix = view === "plotter" ? "plot" : "serial";
+    label(toggleButton, `${prefix}.${state === "running" || state === "paused" ? "stop" : "start"}`);
+    status.textContent = t(`${prefix}.${state}`) + (detail ? " · " + (isMessageKey(detail) ? t(detail) : detail) : "");
     input.placeholder = t("serial.input");
     send.disabled = state !== "running" || sending;
     input.disabled = state !== "running";
     toggleButton.disabled = switching;
     baud.disabled = switching || state === "paused";
   }
-  const offState = session.onState((next, reason) => { state = next; detail = reason; refresh(); });
+  const offState = session.onState((next, reason) => {
+    state = next;
+    detail = reason;
+    midLine = false;
+    plot?.resetInput();
+    refresh();
+  });
   const offLocale = onLocaleChange(refresh);
   panel.append(controls, log, form);
   refresh();
-  return { panel, open() { if (state === "stopped" || state === "error") void toggle(); },
-    dispose() { offState(); offData(); offLocale(); if (frame !== undefined) cancelAnimationFrame(frame); } };
+  function open() { if (state === "stopped" || state === "error") void toggle(); }
+  function setView(next: typeof view) {
+    view = next;
+    panel.dataset.view = next ?? "";
+    const plotting = view === "plotter";
+    accessible(panel, plotting ? "cmd.plotter" : "cmd.monitor");
+    if (plotting && !plot) {
+      plot = createPlotter();
+      plot.resetInput(midLine);
+      controls.append(plot.controls);
+      panel.append(plot.surface);
+    }
+    plot?.setVisible(plotting);
+    refresh();
+    for (const node of [scroll.group, time.group, clearLog, log, form]) node.hidden = plotting;
+    if (view === "monitor") schedule();
+    else if (frame !== undefined) { cancelAnimationFrame(frame); frame = undefined; }
+  }
+  return { panel: Object.assign(panel, { open, setView }), open,
+    dispose() { plot?.dispose(); offState(); offData(); offLocale(); if (frame !== undefined) cancelAnimationFrame(frame); } };
 }
+
+export type SerialPanel = ReturnType<typeof createMonitorPanel>["panel"];

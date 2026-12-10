@@ -19,9 +19,11 @@
     "@upstash/redis": "1.41.1",
     "@vercel/functions": "3.12.1",
     "@vercel/sandbox": "4.0.0",
+    "@wasm-fmt/clang-format": "23.1.6",
     "fflate": "0.8.3",
     "jose": "6.2.19",
-    "monaco-editor": "0.52.2"
+    "monaco-editor": "0.52.2",
+    "uplot": "1.6.32"
   },
   "overrides": {
     "zod": "4.6.7"

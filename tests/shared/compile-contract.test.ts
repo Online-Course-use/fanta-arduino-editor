@@ -7,6 +7,7 @@ it("maps every compile error code to its HTTP status", () => {
     INVALID_SKETCH: 400,
     UNKNOWN_BOARD: 400,
     LIBRARY_NOT_FOUND: 400,
+    LIBRARY_NOT_AVAILABLE: 400,
     TOKEN_EXPIRED: 401,
     INVALID_TOKEN: 401,
     FORBIDDEN_ORIGIN: 403,
@@ -19,12 +20,14 @@ it("maps every compile error code to its HTTP status", () => {
   });
 });
 
-it("requires a message and only allows a retry delay for rate limits", () => {
+it("requires a rate limit delay and allows an optional busy delay", () => {
   type RateLimitFailure = Extract<CompileFailure, { code: "RATE_LIMITED" }>;
-  type OtherFailure = Exclude<CompileFailure, RateLimitFailure>;
+  type BusyFailure = Extract<CompileFailure, { code: "BUSY" }>;
+  type OtherFailure = Exclude<CompileFailure, RateLimitFailure | BusyFailure>;
 
   expectTypeOf<CompileFailure["message"]>().toEqualTypeOf<string>();
   expectTypeOf<RateLimitFailure["retryAfterSeconds"]>().toEqualTypeOf<number>();
+  expectTypeOf<BusyFailure["retryAfterSeconds"]>().toEqualTypeOf<number | undefined>();
   expectTypeOf<OtherFailure["retryAfterSeconds"]>().toEqualTypeOf<undefined>();
 });
 

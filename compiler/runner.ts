@@ -28,6 +28,13 @@ export interface RunnerCommandOutput {
   outputLimited?: true;
 }
 
+export function sandboxPaths(sketch: string): RunnerPaths {
+  return {
+    sketch: "/work/src/" + sketch, cache: "/work/cache", output: "/work/out",
+    libraries: ["/work/sketchbook/libraries"],
+  };
+}
+
 export interface RunnerOutput extends RunnerCommandOutput {
   hex?: string;
   paths: RunnerPaths;

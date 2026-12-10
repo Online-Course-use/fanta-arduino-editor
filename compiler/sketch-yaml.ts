@@ -11,7 +11,7 @@ function invalidYaml(): never {
   throw new CompileProblem("INVALID_SKETCH", "sketch.yaml 的格式或函式庫版本無效。");
 }
 
-function parseLibrary(value: string): LibraryVersion {
+function parseLibrary(value: string): LibraryVersion | undefined {
   if (value.startsWith('"')) {
     try {
       value = JSON.parse(value) as string;
@@ -21,13 +21,15 @@ function parseLibrary(value: string): LibraryVersion {
   } else if (value.startsWith("'") && value.endsWith("'")) {
     value = value.slice(1, -1);
   }
+  // Imported AVR profiles may pin core libraries. The bundled core supplies their versions.
+  if (/^(?:Wire|SPI|EEPROM|SoftwareSerial) \([^()\s]+\)$/i.test(value)) return undefined;
   const match = librarySpec.exec(value);
   if (!match || match[1] !== match[1].trimEnd() || match[2].length > 40) invalidYaml();
   return { name: match[1], version: match[2] };
 }
 
 // Read block mappings and scalar library items in the Arduino CLI profile format.
-export function parseSketchLibraries(source: string): LibraryVersion[] {
+export function parseSketchLibraries(source: string, onUnsupported?: (entry: string) => void): LibraryVersion[] {
   if (Buffer.byteLength(source, "utf8") > MAX_YAML_BYTES) {
     throw new CompileProblem("TOO_LARGE", "sketch.yaml 超過 16 KB。");
   }
@@ -63,9 +65,13 @@ export function parseSketchLibraries(source: string): LibraryVersion[] {
     if (libraryList && sequence) {
       const item = data.slice(2).trim();
       const mapping = /^([A-Za-z_][A-Za-z0-9_ -]*):(?:\s+(.*)|$)/.exec(item);
-      if (mapping && mapping[1].trimEnd() !== "dependency") continue;
       if (++libraryCount > MAX_LIBRARIES) invalidYaml();
+      if (mapping && mapping[1].trimEnd() !== "dependency") {
+        onUnsupported?.(item);
+        continue;
+      }
       const library = parseLibrary(mapping ? (mapping[2] ?? "").trim() : item);
+      if (!library) continue;
       const key = library.name.toLowerCase();
       const previous = libraries.get(key);
       if (previous && previous.version !== library.version) invalidYaml();

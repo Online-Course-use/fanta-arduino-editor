@@ -2,8 +2,12 @@ import { expect, it, vi } from "vitest";
 import { getBoard } from "../../boards/index.js";
 import type { CompileResponse, CompileSuccess, CompileWarnings } from "../../shared/compile-contract.js";
 import { createBuildActions } from "../../src/app/build.js";
-import type { compile } from "../../src/compile/client.js";
+import { compile } from "../../src/compile/client.js";
+import { setLocale } from "../../src/i18n/index.js";
 import { createSketchStore } from "../../src/sketch/model.js";
+import { editLibrary } from "../../src/sketch/library-profile.js";
+import { findLibrary } from "../../src/libraries/index.js";
+import { parseSketchLibraries } from "../../compiler/sketch-yaml.js";
 import type { SerialPort } from "../../src/serial/types.js";
 import { UploadError, type Uploader } from "../../src/upload/index.js";
 
@@ -26,6 +30,54 @@ function setup() {
   };
   return { services, build: createBuildActions(services), lease };
 }
+it.each(["en", "zh-TW"] as const)("requests %s library errors and prints the affected pin in the output pane", async language => {
+  const { services, build } = setup();
+  const message = (language === "en" ? "Libraries unavailable: " : "此環境未提供：") + "Old Library (1.0.0)";
+  const fetch = vi.fn(async () => Response.json({
+    status: "error", code: "LIBRARY_NOT_AVAILABLE", message, errors: [], log: "",
+  }, { status: 400 }));
+  vi.stubGlobal("fetch", fetch);
+  setLocale(language);
+  services.compile.mockImplementation(compile);
+  try {
+    await build.verify();
+    expect(fetch).toHaveBeenCalledWith("/api/compile", expect.objectContaining({
+      headers: expect.objectContaining({ "Accept-Language": language }),
+    }));
+    expect(services.ui.output.append).toHaveBeenCalledWith(message, "error");
+  } finally { setLocale("zh-TW"); vi.unstubAllGlobals(); }
+});
+
+it.each(["en", "zh-TW"] as const)("shows the server's rate and BUSY retry delays in %s output", async (language) => {
+  const { services, build } = setup();
+  setLocale(language);
+  vi.useFakeTimers();
+  const failure = (code: string, seconds: number) => Response.json({
+    status: "error", code, retryAfterSeconds: seconds, errors: [], log: "", message: "server message",
+  }, { status: code === "BUSY" ? 503 : 429 });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(failure("RATE_LIMITED", 17))
+    .mockImplementation(async () => failure("BUSY", 3)));
+  services.compile.mockImplementation(compile);
+  try {
+    await build.verify();
+    expect(services.ui.output.append).toHaveBeenCalledWith(language === "en" ? "Try again in 17 seconds." : "請等 17 秒再試。", "error");
+    const busy = build.verify();
+    await vi.advanceTimersByTimeAsync(6_001);
+    await busy;
+    expect(services.ui.output.append).toHaveBeenCalledWith(expect.stringContaining("3000"));
+    expect(services.ui.output.append).toHaveBeenCalledWith(language === "en"
+      ? "Compiler busy. Try again in 3 seconds." : "編譯繁忙。請等 3 秒再試。", "error");
+  } finally { setLocale("zh-TW"); vi.unstubAllGlobals(); vi.useRealTimers(); }
+});
+
+it.each(["verify", "upload"] as const)("sends the sketch profile on %s", async action => {
+  const { services, build } = setup();
+  services.store.updateFiles(editLibrary(services.store.get().files, "Blink.ino", findLibrary("DHT sensor library")!, true, true));
+  await build[action]();
+  const yaml = services.compile.mock.calls[0][0].files.find(file => file.path === "sketch.yaml")!;
+  expect(parseSketchLibraries(yaml.content).map(lib => lib.name)).toEqual(["Adafruit Unified Sensor", "DHT sensor library"]);
+});
+
 it("chooses a port in the click, compiles with platform token and warnings, then releases the upload lease", async () => {
   const { services: s, build, lease } = setup();
   s.uploader.upload.mockImplementation(async (_lease, _board, _files, progress) => { progress(1, 1, "verify"); });

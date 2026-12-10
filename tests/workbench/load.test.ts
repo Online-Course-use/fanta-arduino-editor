@@ -3,12 +3,51 @@ import { createSettings } from "../../src/settings/index.js";
 import { createSketchStore } from "../../src/sketch/model.js";
 import { createWorkbench } from "../../src/workbench/index.js";
 
-const editor = vi.hoisted(() => ({ sync: vi.fn(), revealLine: vi.fn(), configure: vi.fn(), dispose: vi.fn() }));
+const editor = vi.hoisted(() => ({ sync: vi.fn(), revealLine: vi.fn(), configure: vi.fn(), format: vi.fn(), dispose: vi.fn() }));
 vi.mock("../../src/editor/index.js", () => ({ createCodeEditor: () => editor }));
 
 import { mockDocument, TestElement } from "./dom.js";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it("routes Auto Format from Tools only for an editable code tab", () => {
+  const controls = mockDocument();
+  const store = createSketchStore({ name: "Blink", files: [
+    { path: "Blink.ino", content: "void setup(){}" }, { path: "notes.txt", content: "class notes" },
+  ] });
+  const bench = createWorkbench(new TestElement() as unknown as HTMLElement, store, createSettings());
+  try {
+    const item = controls.find(n => n.dataset.command === "format") as TestElement & { onclick(): void };
+    const click = () => item.onclick();
+    click();
+    expect(editor.format).toHaveBeenCalledTimes(1);
+    bench.revealLine("notes.txt", 1);
+    click();
+    bench.revealLine("Blink.ino", 1);
+    store.setReadonly(true);
+    click();
+    expect(editor.format).toHaveBeenCalledTimes(1);
+    store.setReadonly(false);
+    click();
+    expect(editor.format).toHaveBeenCalledTimes(2);
+  } finally { bench.dispose(); }
+});
+
+it("does not reconfigure Monaco when only panel height or warnings change", () => {
+  mockDocument();
+  const settings = createSettings();
+  const bench = createWorkbench(new TestElement() as unknown as HTMLElement, createSketchStore(), settings);
+  try {
+    editor.configure.mockClear();
+    settings.update({ panelHeight: 290 });
+    settings.update({ warnings: "all" });
+    expect(editor.configure).not.toHaveBeenCalled();
+    settings.update({ theme: "dark" });
+    settings.update({ fontSize: 18 });
+    settings.update({ panelHeight: 350 });
+    expect(editor.configure).toHaveBeenCalledTimes(2);
+  } finally { bench.dispose(); }
+});
 
 it("suspends workbench shortcuts while a picker dialog is open and resumes them on close", () => {
   mockDocument();

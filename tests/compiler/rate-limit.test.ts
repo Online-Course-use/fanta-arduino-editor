@@ -22,7 +22,7 @@ it("uses Redis counts and rounds remaining seconds up", async () => {
   const limit = createCompileRateLimiter(counter);
   expect(await limit("private pseudonym")).toBeNull();
   expect(await limit("private pseudonym")).toBe(2);
-  expect(counter).toHaveBeenCalledWith(expect.stringMatching(/^arduino:compile:rate:[a-f0-9]{64}$/));
+  expect(counter).toHaveBeenCalledWith(expect.stringMatching(/^arduino:compile:rate:v2:[a-f0-9]{64}$/));
 });
 
 it("falls back to a local limit and emits a single fixed warning per outage", async () => {
@@ -36,6 +36,23 @@ it("falls back to a local limit and emits a single fixed warning per outage", as
   } finally {
     warn.mockRestore();
   }
+});
+
+it("refunds only the admitted Redis member, even after a different request was admitted", async () => {
+  const commands: string[][] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const [command] = JSON.parse(String(init.body));
+    commands.push(command);
+    return Response.json([{ result: command[0] === "eval" ? [1, 60_000] : 1 }]);
+  });
+  const limit = configuredRateLimiter({ KV_REST_API_URL: "https://example.invalid", KV_REST_API_TOKEN: "fixture" });
+  let refund!: () => Promise<void>;
+  await limit("fixture", release => { refund = release; });
+  await limit("fixture");
+  await refund();
+  const [, , , key, , reservation] = commands[0];
+  expect(commands[1][5]).not.toBe(reservation);
+  expect(commands[2]).toEqual(["srem", key, reservation]);
 });
 
 it("accepts Marketplace variables and sends one atomic Lua command with expiry", async () => {
@@ -52,7 +69,7 @@ it("accepts Marketplace variables and sends one atomic Lua command with expiry",
   expect(String(command).toLowerCase()).toBe("eval");
   expect(script).toMatch(/redis\.call\('PEXPIRE', KEYS\[1\], ARGV\[1\]\)/);
   expect(String(keyCount)).toBe("1");
-  expect(key).toMatch(/^arduino:compile:rate:[a-f0-9]{64}$/);
+  expect(key).toMatch(/^arduino:compile:rate:v2:[a-f0-9]{64}$/);
   expect(String(ttl)).toBe("60000");
 });
 

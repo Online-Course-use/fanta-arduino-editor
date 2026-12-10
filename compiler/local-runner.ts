@@ -79,7 +79,8 @@ export function createLocalRunner(env: NodeJS.ProcessEnv): CompileRunner {
         const records: unknown = JSON.parse(installed.stdout).installed_libraries;
         const available = Array.isArray(records) ? records : [];
         if (!input.libraries.every(({ name, version }) =>
-          available.some((item) => item?.library?.name === name && item.library.version === version))) {
+          available.some((item) => typeof item?.library?.name === "string" &&
+            item.library.name.toLowerCase() === name.toLowerCase() && item.library.version === version))) {
           throw new CompileProblem("LIBRARY_NOT_FOUND");
         }
       }

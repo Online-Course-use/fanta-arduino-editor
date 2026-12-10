@@ -7,6 +7,7 @@ import { createClient } from "../../tools/acceptance/common.mjs";
 import { inspectResponse } from "../../tools/acceptance/inspect.mjs";
 import { timing } from "../../tools/acceptance/timing.mjs";
 import { concurrent } from "../../tools/acceptance/concurrent-30.mjs";
+import { concurrentCache } from "../../tools/acceptance/cache-30.mjs";
 import { attacks } from "../../tools/acceptance/attacks.mjs";
 import { report } from "../../tools/acceptance/report.mjs";
 
@@ -31,11 +32,31 @@ it("signs a ten-minute compile token for the requested subject", async () => {
   expect(payload.exp - payload.iat).toBe(600);
 });
 
-it.each([timing, concurrent, attacks])("requires consent and a target before any fetch", async run => {
+it.each([timing, concurrent, concurrentCache, attacks])("requires consent and a target before any fetch", async run => {
   const fetcher = vi.fn();
   await expect(run({ ...options, args: [], fetcher })).rejects.toThrow();
   await expect(run({ ...options, env: {}, fetcher })).rejects.toThrow();
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([[30, 1, "PASS"], [4, 2, "FAIL"], [3, 0, "FAIL"]])("checks one miss for %i identical requests", async (count, misses, verdict) => {
+  const gate = Promise.withResolvers();
+  const subjects = new Set(), programs = new Set();
+  const fetcher = async (_, init) => {
+    subjects.add(decodeJwt(init.headers.Authorization.slice(7)).sub);
+    programs.add(init.body);
+    const index = subjects.size;
+    if (index === count) gate.resolve();
+    await gate.promise;
+    return Response.json({ ...success, cached: index > misses }, {
+      headers: { "X-Compile-Cache": index <= misses ? "miss" : index % 2 ? "joined" : "hit" },
+    });
+  };
+  const env = { ...options.env };
+  if (count !== 30) env.ACCEPTANCE_COUNT = String(count);
+  const result = await concurrentCache({ ...options, env, fetcher });
+  expect(result).toMatchObject({ verdict, count, counts: { miss: misses, failed: 0 } });
+  expect(programs.size).toBe(1);
 });
 
 it("rejects a remote HTTP endpoint while accepting HTTP on IPv4 loopback", async () => {

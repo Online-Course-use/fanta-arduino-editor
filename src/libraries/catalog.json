@@ -1,0 +1,104 @@
+[
+  {
+    "name": "Servo",
+    "version": "1.3.0",
+    "header": "Servo.h",
+    "description": {
+      "en": "Allows Arduino boards to control a variety of servo motors.",
+      "zh-TW": "控制伺服馬達的轉動角度。"
+    },
+    "dependencies": []
+  },
+  {
+    "name": "Stepper",
+    "version": "1.1.3",
+    "header": "Stepper.h",
+    "description": {
+      "en": "Allows Arduino boards to control a variety of stepper motors.",
+      "zh-TW": "控制雙極或單極步進馬達。"
+    },
+    "dependencies": []
+  },
+  {
+    "name": "LiquidCrystal",
+    "version": "1.0.7",
+    "header": "LiquidCrystal.h",
+    "description": {
+      "en": "Allows communication with alphanumerical liquid crystal displays (LCDs).",
+      "zh-TW": "透過平行介面在字元型液晶顯示器上顯示文字。"
+    },
+    "dependencies": []
+  },
+  {
+    "name": "LiquidCrystal I2C",
+    "version": "1.1.2",
+    "header": "LiquidCrystal_I2C.h",
+    "description": {
+      "en": "A library for I2C LCD displays.",
+      "zh-TW": "透過 I²C 在液晶顯示器上顯示文字。"
+    },
+    "dependencies": []
+  },
+  {
+    "name": "DHT sensor library",
+    "version": "1.4.7",
+    "header": "DHT.h",
+    "description": {
+      "en": "Arduino library for DHT11, DHT22, etc Temp & Humidity Sensors",
+      "zh-TW": "讀取 DHT 系列感測器的溫度與濕度。"
+    },
+    "dependencies": [
+      "Adafruit Unified Sensor"
+    ]
+  },
+  {
+    "name": "Adafruit Unified Sensor",
+    "version": "1.1.15",
+    "header": "Adafruit_Sensor.h",
+    "description": {
+      "en": "Required for all Adafruit Unified Sensor based libraries.",
+      "zh-TW": "讓各種感測器使用共同的資料格式與單位。"
+    },
+    "dependencies": []
+  },
+  {
+    "name": "Adafruit NeoPixel",
+    "version": "1.15.6",
+    "header": "Adafruit_NeoPixel.h",
+    "description": {
+      "en": "Arduino library for controlling single-wire-based LED pixels and strip.",
+      "zh-TW": "設定 NeoPixel 可定址 RGB 與 RGBW 燈珠的顏色。"
+    },
+    "dependencies": []
+  },
+  {
+    "name": "LedControl",
+    "version": "1.0.6",
+    "header": "LedControl.h",
+    "description": {
+      "en": "A library for the MAX7219 and the MAX7221 Led display drivers.",
+      "zh-TW": "透過 MAX7219 或 MAX7221 驅動 LED 矩陣與七段顯示器。"
+    },
+    "dependencies": []
+  },
+  {
+    "name": "NewPing",
+    "version": "1.9.7",
+    "header": "NewPing.h",
+    "description": {
+      "en": "NewPing allows interfacing with ultrasonic sensors simple, fast & powerful.",
+      "zh-TW": "使用超音波感測器量測距離。"
+    },
+    "dependencies": []
+  },
+  {
+    "name": "IRremote",
+    "version": "4.7.1",
+    "header": "IRremote.hpp",
+    "description": {
+      "en": "Send and receive infrared signals with multiple protocols",
+      "zh-TW": "傳送與接收紅外線遙控訊號。"
+    },
+    "dependencies": []
+  }
+]

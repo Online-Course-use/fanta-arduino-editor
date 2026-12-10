@@ -78,6 +78,17 @@ it("previews pointer travel, ignores another pointer, and commits once at the ed
   ui.dispose();
 });
 
+it("Home and End commit the current accessible limits, including after a resize", () => {
+  const ui = setup(300);
+  expect(ui.key("Home")).toBe(true);
+  expect(ui.settings.get().panelHeight).toBe(Number(ui.handle.attributes.get("aria-valuemin")));
+  ui.resize(600);
+  expect(ui.key("End")).toBe(true);
+  expect(ui.settings.get().panelHeight).toBe(Number(ui.handle.attributes.get("aria-valuemax")));
+  expect(ui.height()).toBe(472);
+  ui.dispose();
+});
+
 it.each(["pointercancel", "lostpointercapture"] as const)("restores the preference on %s", cancel => {
   const ui = setup(250);
   ui.pointer("pointerdown", 200);

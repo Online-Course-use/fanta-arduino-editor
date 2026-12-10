@@ -6,6 +6,7 @@ import { parseCompileOutput } from "../../compiler/parse-output.js";
 import { createCompileHandler } from "../../compiler/handler.js";
 import { COMPILE_TIMEOUT_MS, MAX_CLI_OUTPUT_BYTES, MAX_HEX_BYTES } from "../../compiler/runner.js";
 import { createSandboxRunner } from "../../compiler/sandbox-runner.js";
+import { CompileTiming } from "../../compiler/timing.js";
 import { hex, input, output } from "./fixtures.js";
 
 type Provider = NonNullable<Parameters<typeof createSandboxRunner>[1]>;
@@ -30,10 +31,6 @@ function fakeSession(probeExitCodes: number[], stalePolicy = false) {
   const session = {
     runCommand,
     get networkPolicy() { return policy; },
-    update: vi.fn(async ({ networkPolicy }: { networkPolicy?: NetworkPolicy }) => {
-      order.push("deny");
-      if (!stalePolicy) policy = networkPolicy;
-    }),
     writeFiles: vi.fn(async () => { order.push("write"); }),
     readFile: vi.fn(async () => { order.push("read"); return Readable.from([hex]); }),
     stop: vi.fn(async () => { order.push("stop"); return {} as Awaited<ReturnType<Session["stop"]>>; }),
@@ -60,14 +57,14 @@ function gate() {
 }
 
 it.each([
-  { scenario: "success", phases: ["create", "install", "network", "prepare", "compile", "read", "cleanup"] },
+  { scenario: "success", phases: ["create", "network", "prepare", "compile", "read", "cleanup"] },
   { scenario: "compile error", phases: ["create", "network", "prepare", "compile", "cleanup"] },
   { scenario: "create failure", phases: ["create", "cleanup"] },
   { scenario: "create timeout", phases: ["create", "cleanup"] },
 ].flatMap(test => [false, true].map(background => ({ ...test, background }))))(
   "reports attempted phases on $scenario (background cleanup: $background)", async ({ scenario, phases, background }) => {
   const withLibrary = scenario === "success";
-  const { provider, session, dispose } = fakeSession(withLibrary ? [0, 28, 7] : [28, 7]);
+  const { provider, session, dispose } = fakeSession([28, 7]);
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const { publicKey, privateKey } = await generateKeyPair("ES256");
   const token = await new SignJWT({}).setProtectedHeader({ alg: "ES256" })
@@ -88,8 +85,6 @@ it.each([
     if (scenario === "compile error" && command.args[0] === "compile") return { exitCode: 1 };
     return runCommand(command);
   });
-  const update = session.update.getMockImplementation()!;
-  session.update.mockImplementation(async options => { elapsed += 7; return update(options); });
   session.writeFiles.mockImplementation(async () => { elapsed += 11; });
   const stop = session.stop.getMockImplementation()!;
   session.stop.mockImplementation(async () => { elapsed += 13; return stop(); });
@@ -126,7 +121,7 @@ it.each([
   const response = await pending;
   const header = response.headers.get("Server-Timing");
   const expectedMs: Record<string, number> = {
-    create: 5, install: 4, network: withLibrary ? 11 : 4, prepare: 13, compile: 2, read: 3,
+    create: 5, network: 4, prepare: 13, compile: 2, read: 3,
     cleanup: scenario.startsWith("create ") ? 31 : 44, total: elapsed,
   };
   const visible = phases.filter(name => !background || name !== "cleanup");
@@ -145,6 +140,14 @@ it.each([
   if (scenario === "success") expect(body.status).toBe("success");
   else if (scenario === "compile error") expect(body.code).toBe("COMPILE_ERROR");
   else expect(body.code).toBe(scenario === "create timeout" ? "TIMEOUT" : "INTERNAL_ERROR");
+});
+
+it("keeps time for cleanup when a waiter takes over late in its HTTP request", async () => {
+  const { provider } = fakeSession([7, 35]);
+  const timing = new CompileTiming();
+  vi.spyOn(timing, "elapsedMs").mockReturnValue(70_000);
+  await createSandboxRunner("arduino-avr:test", provider)(input, timing);
+  expect(provider.create).toHaveBeenCalledWith(expect.objectContaining({ timeout: 35_000 }));
 });
 
 it("pins operations to the original deny-all session before writing files", async () => {
@@ -172,31 +175,14 @@ it("pins operations to the original deny-all session before writing files", asyn
   }
 });
 
-it("installs only locked libraries and probes after deny-all before writing sketch files", async () => {
-  const { provider, order, session } = fakeSession([0, 28, 7]);
+it("uses preinstalled libraries with deny-all from creation and excludes sketch.yaml", async () => {
+  const { provider, order, session } = fakeSession([28, 7]);
   await createSandboxRunner("arduino-avr:test", provider)({
     ...withLibraries, files: [...input.files, { path: "sketch.yaml", content: "default_profile: another" }],
   });
-  expect(provider.create).toHaveBeenCalledWith(expect.objectContaining({
-    networkPolicy: { allow: ["downloads.arduino.cc"] },
-  }));
-  expect(session.update).toHaveBeenCalledWith({ networkPolicy: "deny-all" }, expect.anything());
-  expect(session.runCommand).toHaveBeenCalledWith(expect.objectContaining({
-    cmd: "arduino-cli", args: ["lib", "install", "--no-deps", "Servo@1.3.0"],
-  }));
-  expect(order).toEqual(["curl:arduino", "lib", "deny", "curl:arduino", "curl:ip", "mkdir", "write", "compile", "read", "stop", "delete"]);
-  const [online] = session.runCommand.mock.calls[0];
-  expect(online.timeoutMs).toBe(5000);
-  expect(online.args[online.args.indexOf("--connect-timeout") + 1]).toBe("3");
-  expect(online.args[online.args.indexOf("--max-time") + 1]).toBe("3");
+  expect(provider.create).toHaveBeenCalledWith(expect.objectContaining({ networkPolicy: "deny-all" }));
+  expect(order).toEqual(["curl:arduino", "curl:ip", "mkdir", "write", "compile", "read", "stop", "delete"]);
   expect(session.writeFiles).toHaveBeenCalledWith([{ path: "/work/src/Blink/Blink.ino", content: input.files[0].content }], expect.anything());
-});
-
-it("requires the Arduino probe to succeed before running library installation", async () => {
-  const { provider, order, session } = fakeSession([7, 7, 7]);
-  await expect(createSandboxRunner("image", provider)(withLibraries)).rejects.toMatchObject({ code: "BUSY" });
-  expect(order).toEqual(["curl:arduino", "stop", "delete"]);
-  expect(session.writeFiles).not.toHaveBeenCalled();
 });
 
 it.each([input, withLibraries])("refuses to write if session policy readback does not say deny-all", async (request) => {
@@ -208,27 +194,12 @@ it.each([input, withLibraries])("refuses to write if session policy readback doe
 });
 
 it.each([[0, 7], [7, 0], [7, 127]])("refuses to write on ambiguous offline probes %j %j", async (first, second) => {
-  const { provider, order, session } = fakeSession([0, first, second]);
+  const { provider, order, session } = fakeSession([first, second]);
   await expect(createSandboxRunner("image", provider)(withLibraries)).rejects.toMatchObject({ code: "BUSY" });
   expect(session.writeFiles).not.toHaveBeenCalled();
-  expect(order).toEqual(["curl:arduino", "lib", "deny", "curl:arduino", "curl:ip", "stop", "delete"]);
+  expect(order).toEqual(["curl:arduino", "curl:ip", "stop", "delete"]);
 });
 
-it.each([
-  ["Error installing Servo: Library 'Servo@99.0.0' not found", "LIBRARY_NOT_FOUND"],
-  ["Error installing M0FixtureMissingLibrary: Library 'M0FixtureMissingLibrary@99.0.0' not found", "LIBRARY_NOT_FOUND"],
-  ["Error installing Servo: Can't download library: Download failed: connection timed out", "BUSY"],
-  ["failed to load library index", "BUSY"],
-])("classifies library installation errors", async (message, code) => {
-  const { provider, session, order } = fakeSession([]);
-  session.runCommand.mockResolvedValueOnce({ exitCode: 0 }).mockImplementationOnce(async ({ stderr }) => {
-    stderr?.write(message);
-    return { exitCode: 1 };
-  });
-  await expect(createSandboxRunner("image", provider)(withLibraries)).rejects.toMatchObject({ code });
-  expect(session.writeFiles).not.toHaveBeenCalled();
-  expect(order.slice(-2)).toEqual(["stop", "delete"]);
-});
 
 it("attempts deletion even if stopping fails and preserves results", async () => {
   const { provider, session, dispose } = fakeSession([7, 7]);
@@ -296,25 +267,6 @@ it("registers cleanup for the created session when the deadline expires during p
   expect(dispose).toHaveBeenCalledOnce();
 });
 
-it("registers cleanup when installation returns early after exceeding the output limit", async () => {
-  const { provider, session, dispose } = fakeSession([]);
-  session.runCommand.mockResolvedValueOnce({ exitCode: 0 }).mockImplementationOnce(async ({ stdout }) => {
-    stdout?.write(Buffer.alloc(MAX_CLI_OUTPUT_BYTES + 1));
-    return { exitCode: 1 };
-  });
-  const release = gate();
-  dispose.mockImplementation(() => release.promise);
-  const defer = vi.fn<(cleanup: Promise<void>) => void>();
-  await expect(createSandboxRunner("image", provider)(withLibraries, undefined, defer))
-    .resolves.toMatchObject({ outputLimited: true, exitCode: 1 });
-  expect(session.update).not.toHaveBeenCalled();
-  expect(session.writeFiles).not.toHaveBeenCalled();
-  expect(defer).toHaveBeenCalledOnce();
-  release.resolve();
-  await defer.mock.calls[0][0];
-  expect(session.stop).toHaveBeenCalledOnce();
-  expect(dispose).toHaveBeenCalledOnce();
-});
 
 it("waits for deletion before returning when registering deferred cleanup throws", async () => {
   const { provider, dispose } = fakeSession([7, 7]);

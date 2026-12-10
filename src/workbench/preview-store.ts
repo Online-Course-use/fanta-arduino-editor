@@ -40,6 +40,7 @@ export function createPreviewStore(): SketchStore {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
+    updateFiles(files) { edit({ ...sketch, files: structuredClone(files) }); },
     setContent(path, content) {
       writable();
       if (file(path).content === content) return;

@@ -1,6 +1,8 @@
 import "./styles/workbench.css";
 import { getBoard } from "../boards/index.js";
 import { compile } from "./compile/client.js";
+import { createLiveDiagnostics } from "./diagnostics/live.js";
+import { createLiveProblems } from "./diagnostics/live-problems.js";
 import { createCompileTokenProvider, startHost } from "./host/index.js";
 import { onLocaleChange, t } from "./i18n/index.js";
 import { BAUD_RATES, createMonitor, createPortManager, getWebSerial } from "./serial/index.js";
@@ -31,6 +33,7 @@ function start(root: HTMLElement) {
   let session = new AbortController();
   function stop() {
     session.abort();
+    live.reset();
     files.cancel();
     build.cancel();
     void ports.releaseAll().catch(ui.report);
@@ -41,17 +44,24 @@ function start(root: HTMLElement) {
   }
   const platform = connectPlatform(store, ui, startHost, {
     beforeLoad() {
+      live.reset();
       build.cancel();
       files.cancel();
       session.abort();
       if (shown) session = new AbortController();
       ui.output.clear();
     },
-    changed() { build.changed(); },
+    changed() { build.changed(); live.changed(); },
     visible(value) { shown = value; visible(value); },
     download: files.download,
   });
   const allowed = () => !platform.bridge.parentOriginRejected && !session.signal.aborted;
+  const getToken = createCompileTokenProvider(platform.bridge);
+  const live = createLiveDiagnostics({
+    store, settings, boardId: board.id, getToken,
+    canCompile: () => platform.bridge.embedded && allowed(),
+    publish: createLiveProblems(ui),
+  });
   function ensure(signal: AbortSignal, choose = false) {
     if (!allowed()) throw new Error(t("host.authorized"));
     return selection.ensure(AbortSignal.any([signal, session.signal]), choose);
@@ -59,7 +69,7 @@ function start(root: HTMLElement) {
   const build = createBuildActions({
     board, store, ui, ports, compile, warnings: () => settings.get().warnings,
     canCompile: () => platform.bridge.embedded && !platform.bridge.parentOriginRejected,
-    getToken: createCompileTokenProvider(platform.bridge), uploader: getUploader(board), download: downloadBlob,
+    getToken, uploader: getUploader(board), download: downloadBlob,
     ensurePort: ensure,
   });
   const panel = createMonitorPanel(monitor, BAUD_RATES, board.monitorBaud, async baud => {
@@ -69,8 +79,9 @@ function start(root: HTMLElement) {
   function openMonitor() { ui.output.show("monitor"); panel.open(); }
   ui.output.installMonitor(panel.panel, openMonitor);
   Object.assign(callbacks, { new: files.new, open: files.open, examples: files.examples,
-    download: files.download, save: platform.save, verify: build.verify, upload: build.upload,
-    export: build.export, monitor: openMonitor, choosePort: async () => { await ensure(session.signal, true); } });
+    download: files.download, save: platform.save, verify: () => live.manual(build.verify),
+    upload: () => live.manual(build.upload), export: () => live.manual(build.export),
+    monitor: openMonitor, choosePort: async () => { await ensure(session.signal, true); } });
   const offLocale = onLocaleChange(selection.refresh);
   if (allowed() && ports.supported()) void ports.restore().catch(ui.report);
   window.addEventListener("pagehide", stop);
@@ -78,6 +89,7 @@ function start(root: HTMLElement) {
   window.addEventListener("pageshow", resume);
   return () => {
     stop();
+    live.dispose();
     window.removeEventListener("pagehide", stop);
     window.removeEventListener("pageshow", resume);
     platform.dispose(); offLocale(); selection.dispose(); panel.dispose(); ui.dispose();

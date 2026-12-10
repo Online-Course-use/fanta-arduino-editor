@@ -3,7 +3,7 @@ import { performance } from "node:perf_hooks";
 import { requireConsent, signingKey, signToken } from "./sign-token.mjs";
 import { inspectResponse } from "./inspect.mjs";
 
-export const apiCodes = new Set(["COMPILE_ERROR", "INVALID_SKETCH", "UNKNOWN_BOARD", "LIBRARY_NOT_FOUND",
+export const apiCodes = new Set(["COMPILE_ERROR", "INVALID_SKETCH", "UNKNOWN_BOARD", "LIBRARY_NOT_FOUND", "LIBRARY_NOT_AVAILABLE",
   "TOKEN_EXPIRED", "INVALID_TOKEN", "FORBIDDEN_ORIGIN", "METHOD_NOT_ALLOWED", "TOO_LARGE",
   "RATE_LIMITED", "INTERNAL_ERROR", "BUSY", "TIMEOUT"]);
 
@@ -36,12 +36,15 @@ export async function createClient({
     let code = "REQUEST_FAILED";
     let retrySeconds = null;
     let retryHeader = null;
+    let cache = null;
     let durationMs;
     const start = clock();
     try {
       const response = await fetcher(url, { method: "POST", headers, body: payload,
         redirect: "error", signal: AbortSignal.timeout(120_000) });
       status = response.status;
+      const marker = response.headers?.get("X-Compile-Cache");
+      if (["hit", "joined", "miss"].includes(marker)) cache = marker;
       const raw = await response.text();
       durationMs = clock() - start;
       code = "INVALID_RESPONSE";
@@ -60,7 +63,7 @@ export async function createClient({
     } catch {
       // Neither transport errors nor upstream bodies are safe to print.
     }
-    return { status, code, durationMs: durationMs ?? clock() - start, retrySeconds, retryHeader };
+    return { status, code, durationMs: durationMs ?? clock() - start, retrySeconds, retryHeader, cache };
   }
   return { send, token };
 }

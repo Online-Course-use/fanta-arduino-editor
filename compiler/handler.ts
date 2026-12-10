@@ -7,13 +7,15 @@ import {
   type SketchFile,
 } from "../shared/compile-contract.js";
 import { validateSketch } from "../shared/sketch-rules.js";
+import { cachedCompile, fingerprint, redisCompileCache, type CompileCache } from "./compile-cache.js";
 import { createLocalRunner } from "./local-runner.js";
+import { readAvailableLibraries } from "./library-policy.js";
 import { parseCompileOutput } from "./parse-output.js";
 import { CompileProblem } from "./problem.js";
 import { configuredRateLimiter, type CompileRateLimiter } from "./rate-limit.js";
+import { compileRedis } from "./redis.js";
 import type { CompileRunner, DeferCleanup } from "./runner.js";
 import { createSandboxRunner } from "./sandbox-runner.js";
-import { parseSketchLibraries } from "./sketch-yaml.js";
 import { verifyCompileToken } from "./token.js";
 import { CompileTiming } from "./timing.js";
 
@@ -70,9 +72,10 @@ function validateOrigin(request: Request, allowed: string | undefined): void {
   throw new CompileProblem("FORBIDDEN_ORIGIN");
 }
 
-function reply(body: CompileResponse): Response {
+function reply(body: CompileResponse, cache?: string): Response {
   const headers = new Headers({ "Cache-Control": "no-store" });
-  if (body.status === "error" && body.code === "RATE_LIMITED") {
+  if (cache && (body.status === "success" || body.code === "COMPILE_ERROR")) headers.set("X-Compile-Cache", cache);
+  if (body.status === "error" && body.retryAfterSeconds !== undefined) {
     headers.set("Retry-After", String(body.retryAfterSeconds));
   }
   if (body.status === "error" && body.code === "METHOD_NOT_ALLOWED") headers.set("Allow", "POST");
@@ -82,6 +85,7 @@ function reply(body: CompileResponse): Response {
 
 function errorReply(error: CompileProblem): Response {
   const body: CompileFailure = { status: "error", code: error.code, message: error.message, errors: [], log: "" };
+  if (body.code === "BUSY") body.retryAfterSeconds = 2;
   return reply(body);
 }
 
@@ -89,10 +93,12 @@ export function createCompileHandler({
   env,
   limit,
   run,
+  cache,
 }: {
   env: NodeJS.ProcessEnv;
   limit: CompileRateLimiter;
   run: CompileRunner;
+  cache?: { image: string; store: CompileCache };
 }): (request: Request, deferCleanup?: DeferCleanup) => Promise<Response> {
   const handle = async (request: Request, timing: CompileTiming, deferCleanup?: DeferCleanup) => {
     if (request.method !== "POST") return errorReply(new CompileProblem("METHOD_NOT_ALLOWED"));
@@ -119,7 +125,7 @@ export function createCompileHandler({
       // validateSketch has checked each entry. Copy the protocol fields only.
       const files = (body.files as SketchFile[]).map(({ path, content }) => ({ path, content }));
       const metadata = files.find((file) => file.path === "sketch.yaml");
-      const libraries = metadata ? parseSketchLibraries(metadata.content) : [];
+      const libraries = metadata ? readAvailableLibraries(metadata.content, request.headers.get("Accept-Language")) : [];
       const input = {
         sketch: body.sketch,
         board,
@@ -128,15 +134,26 @@ export function createCompileHandler({
         libraries,
       };
 
-      // M4 cache lookup and same-request coalescing belong before limiting cache misses.
-      const retryAfterSeconds = await limit(sub);
-      if (retryAfterSeconds !== null) {
-        return reply({
-          status: "error", code: "RATE_LIMITED", message: "編譯次數已達上限，請稍後再試。",
-          retryAfterSeconds, errors: [], log: "",
-        });
-      }
-      return reply(parseCompileOutput(input, await run(input, timing, deferCleanup)));
+      const key = cache ? fingerprint(cache.image, input, body.boardOptions, files) : "";
+      const result = await cachedCompile(cache?.store, key, async () => {
+        let refund: (() => Promise<void>) | undefined;
+        const retryAfterSeconds = await limit(sub, (release) => { refund = release; });
+        if (retryAfterSeconds !== null) {
+          return {
+            status: "error", code: "RATE_LIMITED", message: "編譯次數已達上限，請稍後再試。",
+            retryAfterSeconds, errors: [], log: "",
+          };
+        }
+        try {
+          return parseCompileOutput(input, await run(input, timing, deferCleanup));
+        } catch (error) {
+          if (error instanceof CompileProblem && error.code === "BUSY") {
+            await refund?.().catch(() => {}); // Redis reservations also expire after one minute.
+          }
+          throw error;
+        }
+      });
+      return reply(result.body, result.cache);
     } catch (error) {
       return errorReply(error instanceof CompileProblem ? error : new CompileProblem("INTERNAL_ERROR"));
     }
@@ -155,16 +172,23 @@ export function createCompileHandler({
 
 let defaultHandler: ReturnType<typeof createCompileHandler> | undefined;
 
-export function handleCompile(request: Request, deferCleanup?: DeferCleanup): Promise<Response> {
-  defaultHandler ??= createCompileHandler({
+function configureHandler() {
+  const redis = compileRedis(process.env);
+  const mode = process.env.COMPILE_RUNNER ?? "sandbox";
+  const image = process.env.SANDBOX_IMAGE;
+  return createCompileHandler({
     env: process.env,
-    limit: configuredRateLimiter(process.env),
+    limit: configuredRateLimiter(process.env, redis),
+    cache: redis && image && mode === "sandbox" ? { image, store: redisCompileCache(redis) } : undefined,
     run: (input, timing, deferCleanup) => {
-      const mode = process.env.COMPILE_RUNNER ?? "sandbox";
       if (mode === "local") return createLocalRunner(process.env)(input);
-      if (mode === "sandbox") return createSandboxRunner(process.env.SANDBOX_IMAGE)(input, timing, deferCleanup);
+      if (mode === "sandbox") return createSandboxRunner(image)(input, timing, deferCleanup);
       throw new CompileProblem("INTERNAL_ERROR");
     },
   });
+}
+
+export function handleCompile(request: Request, deferCleanup?: DeferCleanup): Promise<Response> {
+  defaultHandler ??= configureHandler();
   return defaultHandler(request, deferCleanup);
 }

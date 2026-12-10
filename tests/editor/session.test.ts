@@ -5,6 +5,10 @@ const api = vi.hoisted(() => ({
   MarkerSeverity: { Error: 8, Warning: 4, Info: 2 },
 }));
 vi.mock("monaco-editor/esm/vs/editor/editor.api.js", () => api);
+vi.mock("../../src/editor/language.js", () => ({ registerSketchLanguage: () => () => {} }));
+vi.mock("../../src/editor/auto-format.js", () => ({
+  registerAutoFormat: () => ({ cancel: vi.fn(), run: vi.fn(), dispose: vi.fn() }),
+}));
 vi.mock("monaco-editor/esm/vs/editor/editor.worker.js?worker", () => ({ default: class Worker {} }));
 vi.mock("monaco-editor/esm/vs/basic-languages/cpp/cpp.contribution.js", () => ({}));
 vi.mock("monaco-editor/esm/vs/editor/browser/coreCommands.js", () => ({}));

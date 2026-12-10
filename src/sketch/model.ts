@@ -79,6 +79,10 @@ export function createSketchStore(initial = blankSketch()): SketchStore {
       if (target.content === content) return;
       publish(checkSketch({ ...current, files: current.files.map(f => f === target ? { path, content } : f) }));
     },
+    updateFiles(files) {
+      writable();
+      publish(copy(checkSketch({ ...current, files })));
+    },
     addFile(path) {
       writable();
       publish(checkSketch({ ...current, files: [...current.files, { path, content: "" }] }));

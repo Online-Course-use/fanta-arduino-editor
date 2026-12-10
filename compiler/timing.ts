@@ -1,4 +1,4 @@
-type SandboxPhase = "create" | "install" | "network" | "prepare" | "compile" | "read" | "cleanup";
+type SandboxPhase = "create" | "network" | "prepare" | "compile" | "read" | "cleanup";
 
 export class CompileTiming {
   private readonly started = performance.now();
@@ -17,8 +17,12 @@ export class CompileTiming {
     this.active = undefined;
   }
 
+  elapsedMs(): number {
+    return Math.round(performance.now() - this.started);
+  }
+
   header(): string {
-    const total = Math.round(performance.now() - this.started);
+    const total = this.elapsedMs();
     return [...this.metrics, `total;dur=${total}`].join(", ");
   }
 }

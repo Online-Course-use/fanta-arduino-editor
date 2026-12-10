@@ -8,6 +8,7 @@ export interface SketchStore {
   revision(): number;                        // 每次內容變動 +1
   subscribe(listener: (s: Sketch) => void): () => void;
   setContent(path: string, content: string): void;
+  updateFiles(files: SketchFile[]): void;    // 驗證整批異動，一次通知（例如 YAML 與主程式）。
   addFile(path: string): void;               // 檢查規則，失敗丟 SketchError（含 code、中英訊息鍵）
   renameFile(from: string, to: string): void; // 主檔改名＝草稿改名
   removeFile(path: string): void;            // 不可刪主檔

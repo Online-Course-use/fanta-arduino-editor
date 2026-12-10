@@ -44,6 +44,19 @@ it("wraps at Unicode character boundaries and accepts a real CRLF at exactly 409
   expect(buffer.format(true)).toBe("[04] " + line + "\n[05] next");
 });
 
+it("evicts by total UTF-16 length even when far below the DOM row limit", () => {
+  const buffer = createLineBuffer(10_000, 20_000);
+  const line = "🙂".repeat(2000);
+  buffer.append((line + "\r\n").repeat(20) + "tail", "01");
+  expect(buffer.format(false)).toBe((line + "\n").repeat(4) + "tail");
+  buffer.append("a".repeat(4000), "02");
+  expect(buffer.format(false).length).toBeLessThanOrEqual(20_000);
+  expect(buffer.format(false)).toBe((line + "\n").repeat(3) + "tail" + "a".repeat(4000));
+  buffer.clear();
+  buffer.append("again", "03");
+  expect(buffer.format(false)).toBe("again");
+});
+
 it("batches received data into one frame, sends the chosen ending, and disables input while paused", async () => {
   const controls = mockDocument();
   let frame!: () => void;

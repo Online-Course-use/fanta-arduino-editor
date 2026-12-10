@@ -1,6 +1,7 @@
 import type { CompileSuccess } from "../../shared/compile-contract.js";
 import { t } from "../i18n/index.js";
 import { accessible, button, element } from "./dom.js";
+import type { SerialPanel } from "./monitor.js";
 
 export function createOutput() {
   const node = element("section", "output");
@@ -22,31 +23,43 @@ export function createOutput() {
     usage = null;
     refresh();
   }
-  let monitorPanel: HTMLElement | undefined;
+  let monitorPanel: SerialPanel | undefined;
   let openMonitor: (() => void) | undefined;
   const outputTab = button("view.output", () => show("output"));
   const monitorTab = button("cmd.monitor", () => openMonitor?.());
+  const plotterTab = button("cmd.plotter", openPlotter);
   const clearButton = button("view.clear", clear, "clear-all");
   let cancel: (() => void) | null = null;
   const cancelButton = button("compile.cancel", () => cancel?.());
   cancelButton.hidden = true;
-  monitorTab.hidden = true;
-  function show(tab: "output" | "monitor") {
-    const viewingMonitor = tab === "monitor" && !!monitorPanel;
-    if (monitorPanel) monitorPanel.hidden = !viewingMonitor;
-    sizes.hidden = clearButton.hidden = log.hidden = viewingMonitor;
-    outputTab.setAttribute("aria-pressed", String(!viewingMonitor));
-    monitorTab.setAttribute("aria-pressed", String(viewingMonitor));
+  plotterTab.hidden = monitorTab.hidden = true;
+  function openPlotter() {
+    show("plotter");
+    monitorPanel?.open();
   }
-  head.append(outputTab, monitorTab, sizes, cancelButton, clearButton);
+  function show(tab: "output" | "monitor" | "plotter") {
+    const serialView = monitorPanel && tab !== "output" ? tab : null;
+    if (monitorPanel) {
+      monitorPanel.hidden = serialView === null;
+      monitorPanel.setView(serialView);
+    }
+    sizes.hidden = clearButton.hidden = log.hidden = serialView !== null;
+    outputTab.setAttribute("aria-pressed", String(serialView === null));
+    monitorTab.setAttribute("aria-pressed", String(serialView === "monitor"));
+    plotterTab.setAttribute("aria-pressed", String(serialView === "plotter"));
+  }
+  head.append(outputTab, monitorTab, plotterTab, sizes, cancelButton, clearButton);
   show("output");
   node.append(head, log);
-  return { node, refresh, clear, show,
-    installMonitor(panel: HTMLElement, open: () => void) {
+  return { node, refresh, clear, show, openPlotter,
+    installMonitor(panel: SerialPanel, open: () => void) {
       monitorPanel = panel;
+      panel.id = "serial-panel";
+      monitorTab.setAttribute("aria-controls", panel.id);
+      plotterTab.setAttribute("aria-controls", panel.id);
       openMonitor = open;
       node.append(panel);
-      monitorTab.hidden = false;
+      plotterTab.hidden = monitorTab.hidden = false;
       show("output");
     },
     setCancel(action: (() => void) | null) { cancel = action; cancelButton.hidden = !action; },

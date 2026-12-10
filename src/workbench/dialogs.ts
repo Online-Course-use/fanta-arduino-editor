@@ -1,5 +1,6 @@
 import { t, type MessageKey } from "../i18n/index.js";
 import { maxFontSize, minFontSize, type SettingsStore } from "../settings/index.js";
+import { liveDiagnosticsCheckbox } from "../settings/live-diagnostics.js";
 import { button, element, label } from "./dom.js";
 
 export function createDialogs(settings: SettingsStore) {
@@ -54,7 +55,8 @@ export function createDialogs(settings: SettingsStore) {
         field("settings.font", size),
         field("settings.language", select("language", [["zh-TW", null], ["en", null]])),
         field("settings.warnings", select("warnings", [["none", "settings.none"], ["default", "settings.default"],
-          ["more", "settings.more"], ["all", "settings.all"]]))
+          ["more", "settings.more"], ["all", "settings.all"]])),
+        field("settings.liveDiagnostics", liveDiagnosticsCheckbox(settings))
       );
     },
     about(sourceUrl: string | undefined) {

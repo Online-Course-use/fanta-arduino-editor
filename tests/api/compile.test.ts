@@ -2,6 +2,8 @@ import { exportSPKI, generateKeyPair, SignJWT, type JWTPayload } from "jose";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createCompileHandler, MAX_COMPILE_BODY_BYTES } from "../../compiler/handler.js";
 import { CompileProblem } from "../../compiler/problem.js";
+import type { CompileCache } from "../../compiler/compile-cache.js";
+import { createCompileRateLimiter } from "../../compiler/rate-limit.js";
 import endpoint from "../../api/compile.js";
 import { input, output } from "../compiler/fixtures.js";
 
@@ -41,6 +43,78 @@ function setup() {
 }
 
 describe("compile endpoint", () => {
+  it.each(["success", "owner failure", "compile error"])("coalesces 30 students across handlers on %s", async scenario => {
+    const failFirst = scenario === "owner failure";
+    const callers = new Set<string>();
+    let release!: () => void;
+    const allClaimed = new Promise<void>(resolve => { release = resolve; });
+    let owner: string | undefined;
+    let result: Parameters<CompileCache["finish"]>[2];
+    const store: CompileCache = {
+      async claim(key, id) {
+        expect(key).toMatch(/^[a-f0-9]{64}$/);
+        callers.add(id);
+        if (callers.size === 30) release();
+        if (result) return result;
+        if (owner) return "wait";
+        owner = id;
+        return "owner";
+      },
+      async renew() {},
+      async finish(_key, id, body) {
+        expect(id).toBe(owner);
+        owner = undefined;
+        result = body;
+      },
+    };
+    const limit = vi.fn().mockResolvedValue(null);
+    let first = true;
+    const run = vi.fn(async () => {
+      await allClaimed;
+      if (failFirst && first) { first = false; throw new CompileProblem("INTERNAL_ERROR"); }
+      if (scenario === "compile error") return { ...output, exitCode: 1, hex: undefined };
+      return output;
+    });
+    const env = { VITE_TOKEN_PUBLIC_KEY: pem };
+    const handler = () => createCompileHandler({ env, run, limit, cache: { store, image: "fixture-v1" } });
+    const subjects = Array.from({ length: 30 }, (_, i) => "fixture-student-" + i);
+    const requests = await Promise.all(subjects.map(async sub =>
+      request(undefined, { Authorization: "Bearer " + await token(undefined, undefined, { sub, jti: "test" }) })));
+    const replies = await Promise.all(requests.map(req => handler()(req)));
+    const markers = replies.map(response => response.headers.get("X-Compile-Cache"));
+    expect(markers.filter(m => m === "miss")).toHaveLength(1);
+    expect(markers.filter(m => m === "joined")).toHaveLength(failFirst ? 28 : 29);
+    expect(replies.filter(r => r.status === 500)).toHaveLength(failFirst ? 1 : 0);
+    const hit = await handler()(request());
+    if (scenario === "compile error") {
+      expect(result).toMatchObject({ status: "error", code: "COMPILE_ERROR", errors: [expect.anything()] });
+      expect(hit.headers.get("X-Compile-Cache")).toBe("joined");
+      for (const reply of [...replies, hit]) {
+        expect(reply.status).toBe(200);
+        expect(await reply.json()).toEqual(result);
+      }
+    } else {
+      expect(hit.headers.get("X-Compile-Cache")).toBe("hit");
+      expect(await hit.json()).toEqual({ ...result, cached: true });
+    }
+    expect(JSON.stringify(result)).not.toContain("fixture-student-");
+    expect(run).toHaveBeenCalledTimes(failFirst ? 2 : 1);
+    expect(limit).toHaveBeenCalledTimes(run.mock.calls.length);
+  });
+
+  it("refunds BUSY before retrying the last remaining slot", async () => {
+    const limit = createCompileRateLimiter();
+    for (let i = 0; i < 9; i++) await limit("student");
+    const run = vi.fn().mockRejectedValueOnce(new CompileProblem("BUSY")).mockResolvedValue(output);
+    const handle = createCompileHandler({ env: { VITE_TOKEN_PUBLIC_KEY: pem }, run, limit });
+    const busy = await handle(request());
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get("Retry-After")).toBe("2");
+    expect(await busy.json()).toMatchObject({ code: "BUSY", retryAfterSeconds: 2 });
+    expect((await handle(request())).status).toBe(200);
+    expect((await handle(request())).status).toBe(429);
+  });
+
   it.each(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"])("rejects %s with the same method guard", async (method) => {
     const response = await endpoint.fetch(new Request(url, { method }));
     expect(response.status).toBe(405);
@@ -175,7 +249,7 @@ describe("compile endpoint", () => {
     expect(await response.json()).toMatchObject({
       status: "success", files: [{ name: "Blink.ino.hex", encoding: "utf8" }], chip: "atmega328p",
     });
-    expect(limit).toHaveBeenCalledWith("student");
+    expect(limit).toHaveBeenCalledWith("student", expect.any(Function));
     expect(run).toHaveBeenCalledWith({
       ...input, libraries: [{ name: "Servo", version: "1.3.0" }],
     }, expect.anything(), undefined);
@@ -189,6 +263,29 @@ describe("compile endpoint", () => {
     expect(response.headers.has("Server-Timing")).toBe(false);
     expect(response.headers.get("retry-after")).toBe("37");
     expect(await response.json()).toMatchObject({ code: "RATE_LIMITED", retryAfterSeconds: 37, errors: [] });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each(["zh-TW", "en-US"])("rejects unavailable declarations in %s before touching cache, quota or runner", async language => {
+    const store = { claim: vi.fn(), renew: vi.fn(), finish: vi.fn() };
+    const run = vi.fn(), limit = vi.fn();
+    const handle = createCompileHandler({ env: { VITE_TOKEN_PUBLIC_KEY: pem }, run, limit, cache: { image: "test", store } });
+    const content = [
+      "profiles:", "  uno:", "    libraries:", "      - DHT sensor library (1.4.70)",
+      "      - Other Library (1.0.0)", "      - dir: external", "      - Servo (1.3.0)",
+    ].join("\n");
+    const body = { ...validBody, files: [...validBody.files, { path: "sketch.yaml", content }] };
+    const response = await handle(request(JSON.stringify(body), { "Accept-Language": language }));
+    expect(response.status).toBe(400);
+    const error = await response.json();
+    expect(error).toMatchObject({ code: "LIBRARY_NOT_AVAILABLE", errors: [], log: "" });
+    expect(error.message).toContain(language === "zh-TW" ? "此環境未提供" : "Libraries unavailable");
+    for (const entry of ["DHT sensor library (1.4.70)", "1.4.7", "Other Library (1.0.0)", "dir: external"]) {
+      expect(error.message).toContain(entry);
+    }
+    expect(error.message).not.toContain("Servo");
+    expect(store.claim).not.toHaveBeenCalled();
+    expect(limit).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
   });
 

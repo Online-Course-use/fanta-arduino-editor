@@ -1,0 +1,16 @@
+.manager { padding: 0 12px 12px; overflow-wrap: anywhere; }
+.manager > input, .manager > select { box-sizing: border-box; width: 100%; margin-bottom: 8px;
+  border: 1px solid var(--line); background: var(--canvas); color: var(--text); padding: 5px; }
+.manager-option { display: flex; align-items: baseline; gap: 4px; font-size: 12px; }
+.manager-card { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.manager-card h3, .manager-card p { margin: 0 0 5px; }
+.manager-card h3 { font-size: 14px; }
+.manager-card p, .manager-card code, .manager-notice { font-size: 12px; }
+.manager-card code { display: block; margin-bottom: 5px; }
+.manager-card button { border: 1px solid var(--accent); border-radius: 3px; color: var(--accent); padding: 3px 7px; }
+.manager-card button:enabled:hover { background: var(--hover); }
+.manager-notice:empty { margin: 0; }
+@media (max-width: 680px) {
+  .workspace:has(.manager:not([hidden])) { grid-template-columns: 36px minmax(128px, 35vw) minmax(0, 1fr); }
+  .manager { padding-inline: 6px; }
+}

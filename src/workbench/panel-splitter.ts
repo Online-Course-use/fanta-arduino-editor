@@ -31,9 +31,16 @@ export function bindPanelSplitter(stack: HTMLElement, divider: HTMLElement, sett
   }
   divider.onkeydown = event => {
     if (drag || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    let next: number;
+    switch (event.key) {
+      case "ArrowUp": next = height + 16; break;
+      case "ArrowDown": next = height - 16; break;
+      case "Home": next = minPanel; break;
+      case "End": next = stack.clientHeight - dividerHeight - minEditor; break;
+      default: return;
+    }
     event.preventDefault();
-    commit(height + (event.key === "ArrowUp" ? 16 : -16));
+    commit(next);
   };
   divider.onpointerdown = event => {
     if (event.button !== 0 || !event.isPrimary || drag) return;

@@ -1,0 +1,68 @@
+import { expect, it, vi } from "vitest";
+import { parseSketchLibraries } from "../../compiler/sketch-yaml.js";
+import { findLibrary } from "../../src/libraries/index.js";
+import { editLibrary, readProfile } from "../../src/sketch/library-profile.js";
+import { createSketchStore } from "../../src/sketch/model.js";
+
+const servo = findLibrary("Servo")!;
+const dht = findLibrary("DHT sensor library")!;
+const main = { path: "Blink.ino", content: "void setup() {}" };
+it("pins dependencies once and optionally inserts only the requested header", () => {
+  const files = editLibrary([main], main.path, dht, true, false);
+  expect(files[0]).toEqual(main);
+  expect(files[1].content).toMatch(/^profiles:\n  uno:\n    fqbn: arduino:avr:uno\n    libraries:/);
+  expect(parseSketchLibraries(files[1].content)).toEqual([
+    { name: "Adafruit Unified Sensor", version: "1.1.15" }, { name: dht.name, version: dht.version },
+  ]);
+  const included = editLibrary(files, main.path, dht, true, true);
+  expect(included[0].content).toBe("#include <DHT.h>\n" + main.content);
+  expect(editLibrary(included, main.path, dht, true, true)).toEqual(included);
+  expect(() => readProfile(files[1].content).remove("Adafruit Unified Sensor")).toThrow();
+  const removed = editLibrary(included, main.path, dht, false, false);
+  expect(removed[0]).toEqual(included[0]);
+  expect(parseSketchLibraries(removed[1].content)).toHaveLength(1);
+});
+
+it("preserves comments, indentless lists, unknown entries, other profiles and block scalars", () => {
+  const source = ["# project", "default_profile: class", "profiles:", "  spare:", "    libraries: []",
+    "  class:", "    libraries: # keep", "    - dependency: 'Old Library (1.0)' # old",
+    "    - dir: external", "      checksum: other", "    port: COM2", "notes: |", "  profiles:", ""].join("\r\n");
+  const profile = readProfile(source);
+  expect(profile.profileName).toBe("class");
+  expect(profile.local).toEqual(["external"]);
+  const installed = profile.insert(servo);
+  expect(installed).toBe(source.replace("    - dependency:", "    - Servo (1.3.0)\r\n    - dependency:"));
+  expect(parseSketchLibraries(installed)).toHaveLength(2);
+  expect(readProfile(installed).remove("Servo")).toBe(source);
+});
+
+it.each(["", "profiles: {} # legacy\n", "profiles:\n    uno: {} # empty",
+  "profiles:\n  uno:\n    port: COM2\n", "profiles:\n  uno:\n    libraries: [] # empty",
+  "libraries:\n- Old (1.0)\n"])("writes a profile compatible with the compiler for %j", source => {
+  const withServo = readProfile(source).insert(servo);
+  expect(parseSketchLibraries(withServo)).toContainEqual({ name: servo.name, version: servo.version });
+  const removed = readProfile(withServo).remove(servo.name);
+  expect(parseSketchLibraries(removed)).toEqual(parseSketchLibraries(source));
+  expect(readProfile(removed).insert(servo)).toBe(withServo);
+});
+
+it("protects conflicting versions across profiles and the server declaration limit", () => {
+  const multi = "profiles:\n  uno: {}\n  old:\n    libraries:\n    - servo (0.1)";
+  expect(() => readProfile(multi).insert(servo)).toThrow();
+  const full = "libraries:\n" + Array.from({ length: 20 }, (_, i) => "- Old" + i + " (1.0)").join("\n");
+  expect(() => readProfile(full).insert(servo)).toThrow();
+  expect(() => readProfile("profiles: [not-a-profile]")).toThrow();
+});
+it("updates YAML and source in one revision and preserves the snapshot on a rejected edit", () => {
+  const store = createSketchStore({ name: "Blink", files: [main] });
+  const notify = vi.fn();
+  store.subscribe(notify);
+  const next = editLibrary([main], main.path, servo, true, true);
+  store.updateFiles(next);
+  expect(notify).toHaveBeenCalledTimes(1);
+  store.setReadonly(true);
+  expect(() => store.updateFiles([main])).toThrow();
+  store.setReadonly(false);
+  expect(() => store.updateFiles([])).toThrow();
+  expect(store.get().files).toEqual(next);
+});

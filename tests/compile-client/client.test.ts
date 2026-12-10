@@ -22,6 +22,18 @@ afterEach(() => {
 });
 
 describe("compile client", () => {
+  it("returns background BUSY and expired-token responses after one attempt each", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(failure("BUSY", 503, { retryAfterSeconds: 2 }))
+      .mockResolvedValueOnce(failure("TOKEN_EXPIRED", 401));
+    vi.stubGlobal("fetch", fetch);
+    const getToken = vi.fn(async () => "fixture");
+    for (const code of ["BUSY", "TOKEN_EXPIRED"]) {
+      await expect(compile(request, { getToken, retry: false })).resolves.toMatchObject({ code });
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(getToken).toHaveBeenCalledTimes(2);
+    expect(getToken).not.toHaveBeenCalledWith(expect.objectContaining({ refresh: true }));
+  });
   it("sends the compile token and request to the same-origin endpoint, refreshing once on expiry", async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(failure("TOKEN_EXPIRED", 401))

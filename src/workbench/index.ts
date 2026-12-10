@@ -1,4 +1,5 @@
 import { createCodeEditor } from "../editor/index.js";
+import { fileLanguage } from "../editor/diagnostics.js";
 import { isMessageKey, locale, onLocaleChange, t } from "../i18n/index.js";
 import type { SettingsStore } from "../settings/index.js";
 import type { ReplaceReason, Sketch, SketchStore } from "../sketch/types.js";
@@ -10,6 +11,7 @@ import { createOutput } from "./output.js";
 import { bindPanelSplitter } from "./panel-splitter.js";
 import { createSearch } from "./search.js";
 import { createDialogs } from "./dialogs.js";
+import { createManagers } from "./managers.js";
 
 
 export function createWorkbench(root: HTMLElement, store: SketchStore, settings: SettingsStore, callbacks: Callbacks = {}) {
@@ -27,7 +29,6 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
   boardSelect.onclick = () => run("board");
   const spacer = element("span", "spacer");
   const plotter = tool("plotter", "graph-line");
-  plotter.disabled = true;
   toolbar.append(verify, upload, boardSelect, spacer, plotter, tool("monitor", "debug-console"));
 
   const workspace = element("div", "workspace");
@@ -36,12 +37,16 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
   const sidebar = element("aside", "sidebar");
   const sidebarHeading = element("h2", "pane-heading");
   const files = element("div", "file-list");
-  const later = label(element("p", "later"), "view.later");
-  sidebar.append(sidebarHeading, files, later);
+  const managers = createManagers(store, report);
+  files.id = "sketch-files";
+  managers.boards.id = "boards-manager";
+  managers.panel.id = "library-manager";
+  sidebar.append(sidebarHeading, files, managers.boards, managers.panel);
   type Panel = "files" | "boards" | "libraries";
   let panel: Panel = "files";
   const panels = (["files", "boards", "libraries"] as const).map((name, i) => {
     const control = button(`view.${name}`, () => { panel = name; refreshPanel(); }, ["files", "circuit-board", "library"][i]);
+    control.setAttribute("aria-controls", [files.id, managers.boards.id, managers.panel.id][i]);
     rail.append(control);
     return { name, control };
   });
@@ -50,7 +55,10 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
   function refreshPanel() {
     label(sidebarHeading, `view.${panel}`);
     files.hidden = panel !== "files";
-    later.hidden = panel === "files";
+    managers.boards.hidden = panel !== "boards";
+    managers.panel.hidden = panel !== "libraries";
+    if (panel === "boards") managers.refreshBoard();
+    if (panel === "libraries") managers.refresh(true);
     for (const { name, control } of panels) control.setAttribute("aria-pressed", String(panel === name));
   }
 
@@ -95,7 +103,7 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
   const editor = createCodeEditor(editorPanel, settings.get(), (path, content) => {
     try { store.setContent(path, content); }
     catch (error) { report(error); refreshSketch(); }
-  }, (line, column) => { position = { line, column }; refreshCursor(); });
+  }, (line, column) => { position = { line, column }; refreshCursor(); }, select, report);
 
   const search = createSearch(editor.find, editor.replace, editor.focus);
   editing.prepend(search.node);
@@ -109,6 +117,7 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
   }
   let busy = false;
   function available(command: Command) {
+    if (command === "format" && fileLanguage(active) !== "cpp") return false;
     return !(busy && ["verify", "upload", "export", "board", "choosePort"].includes(command)) &&
       enabled(command, store.readonly(), store.canUndoReplace());
   }
@@ -120,12 +129,14 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
       return;
     }
     switch (command) {
+      case "plotter": output.openPlotter(); break;
       case "settings": dialogs.settings(); break;
       case "about": dialogs.about(import.meta.env.VITE_SOURCE_URL || "https://github.com/Online-Course-use/fanta-arduino-editor"); break;
       case "board": dialogs.board(board, port, () => run("choosePort")); break;
       case "restore": replaceView(() => store.undoReplace(), { preserveView: false }); break;
       case "undo": case "redo": editor.run(command); break;
       case "comment": editor.run("editor.action.commentLine"); break;
+      case "format": editor.format(); break;
       case "find": case "replace": search.open(command === "replace", editor.selectedText()); break;
       default: output.append(t("cmd.unavailable", { action: t(`cmd.${command}`) })); break;
     }
@@ -213,6 +224,7 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
     }
     edits.forEach((btn, index) => { btn.disabled = store.readonly() || (index === 2 && active === sketch.name + ".ino"); });
     if (store.readonly()) search.setReplace(false);
+    if (panel === "libraries") managers.refresh();
     menu.refresh();
     refreshStatus();
   }
@@ -221,17 +233,24 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
     document.documentElement.lang = locale();
     document.title = t("app.title");
     translate(root);
-    divider.title = t("view.output") + " / " + t("cmd.monitor");
+    divider.title = [t("view.output"), t("cmd.monitor"), t("cmd.plotter")].join(" / ");
     divider.setAttribute("aria-label", divider.title);
     refreshPanel();
     refreshStatus();
     output.refresh();
     search.refresh();
-    editor.configure(settings.get());
+    configure();
   }
+  let editorLanguage = locale();
+  let appearance = settings.get();
   function configure() {
-    root.dataset.theme = settings.get().theme;
-    editor.configure(settings.get());
+    const next = settings.get();
+    if (root.dataset.theme !== next.theme) root.dataset.theme = next.theme;
+    // A locale change also updates Monaco's textbox label.
+    if (appearance.theme !== next.theme || appearance.fontSize !== next.fontSize || editorLanguage !== locale())
+      editor.configure(next);
+    appearance = next;
+    editorLanguage = locale();
   }
   // Capture shortcuts before Monaco consumes the key. Leave form controls their native editing shortcuts.
   function keydown(event: KeyboardEvent) {
@@ -257,7 +276,6 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
   document.addEventListener("keydown", keydown, true);
   refreshSketch();
   refreshLocale();
-  configure();
   return {
     output, setMarkers: editor.setMarkers, report,
     setBusy(value: boolean) {
