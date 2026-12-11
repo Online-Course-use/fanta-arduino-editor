@@ -1,6 +1,8 @@
-# Arduino 教室 M0 驗收
+# Arduino 教室編譯驗收
 
-從專案根目錄使用 Node.js 24 執行。自動測試只使用記憶體內的假伺服器。
+2026-12-11，映像 **1.0.2** 在 Preview 通過 probes 8/8 與一般 Blink 新編譯。Preview 未配置 Redis，快取與限流在 Production 驗收。正式部署 `5f7yx6kcc`（提交 `9bb623f`）的 cache-preflight 為 PASS（`miss` → `hit`）、probes 8/8 PASS、attacks 30/30 PASS。[逐列結果與 1.0.1 異常紀錄](安全檢查.md)
+
+從專案根目錄使用 Node.js 24 執行。下列本機測試使用記憶體內的假伺服器。
 
 ```powershell
 npx vitest run tests/acceptance
@@ -14,13 +16,23 @@ npm run typecheck
 | 變數 | 用途 |
 |---|---|
 | `ACCEPTANCE_COMPILE_URL` | 完整的 HTTPS 編譯端點，路徑為 `/api/compile`。本機回送位址也支援 HTTP。 |
+| `ACCEPTANCE_ORIGIN` | probes 使用的編輯器部署來源，只含通訊協定與主機。 |
+| `VERCEL_AUTOMATION_BYPASS_SECRET` | 受保護的 Preview 使用的自動化驗收憑證，由程序環境提供。 |
 | `HARNESS_TOKEN_PRIVATE_KEY` | 與該測試部署公鑰配對的 ES256 PKCS#8 測試私鑰，由環境提供。 |
 | `ACCEPTANCE_SUB` | 選填，單獨測試簽章時指定的 sub。 |
 
-三個會送出編譯請求的腳本都需要明確的 `--i-understand-cost`。缺少旗標或目標網址會在送出前結束。工具直接在記憶體使用權杖。以下指令可單獨確認簽章設定，只輸出簽發狀態。
+所有會送出編譯請求的驗收腳本都需要明確的 `--i-understand-cost`。缺少旗標或目標網址會在送出前結束。工具直接在記憶體使用權杖。以下指令可單獨確認簽章設定，只輸出簽發狀態。
 
 ```powershell
 node tools/acceptance/sign-token.mjs --i-understand-cost
+```
+
+## Blink 與 Redis 快取
+
+對已配置 Redis 的編輯器部署執行下列指令。工具用一份加上隨機註解的 Uno R3 Blink 連續編譯兩次。兩次都須取得有效 HEX，第一次為 `OK` 且 `X-Compile-Cache` 為 `miss`，第二次為 `CACHE_HIT` 且標頭為 `hit`。
+
+```powershell
+node tools/acceptance/cache-preflight.mjs --i-understand-cost
 ```
 
 ## 速度與並發
