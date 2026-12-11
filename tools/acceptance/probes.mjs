@@ -45,7 +45,7 @@ function diagnostic(value) {
     Number.isSafeInteger(value.line) && value.line > 0 && Number.isSafeInteger(value.column) && value.column > 0;
 }
 
-async function inspectReply(response, name) {
+async function inspectReply(response, name, expected) {
   const limit = 1024 * 1024;
   const chunks = [];
   let size = 0;
@@ -70,10 +70,43 @@ async function inspectReply(response, name) {
     if (code) return fail(code);
   }
   if (issue) return fail(issue);
+  const phases = new Set((response.headers.get("Server-Timing") ?? "").split(",")
+    .map(metric => /^\s*(\w+);dur=\d+\s*$/.exec(metric)?.[1]));
+  const cache = response.headers.get("X-Compile-Cache");
+  if (cache === "hit" || cache === "joined") {
+    return { verdict: "INCONCLUSIVE", code: cache === "hit" ? "CACHE_HIT" : "CACHE_JOINED" };
+  }
+  const fresh = cache === "miss" &&
+    ["create", "network", "prepare", "compile"].every(phase => phases.has(phase));
   if (body?.status === "error" && typeof body.message === "string" && typeof body.log === "string" &&
       Array.isArray(body.errors) && body.errors.every(diagnostic) &&
       ((body.code === "COMPILE_ERROR" && response.status === 200 && body.errors.length > 0) ||
        (body.code === "INVALID_SKETCH" && response.status === 400))) {
+    if (expected && !fresh) return { verdict: "INCONCLUSIVE", code: "NO_FRESH_SANDBOX" };
+    if (expected && expected !== "private") {
+      const [error] = body.errors;
+      const clean = body.code === "COMPILE_ERROR" && body.message === "草稿編譯失敗。" && !("files" in body) &&
+        Object.keys(body).every(k => ["status", "code", "message", "errors", "log"].includes(k)) &&
+        body.errors.length === 1 && Object.keys(error).every(k => ["severity", "message", "file", "line", "column"].includes(k)) &&
+        error.file === name + ".ino" && error.severity === "error";
+      if (!clean) return fail("UNEXPECTED_DIAGNOSTIC");
+      if (expected === "fallback") {
+        const fallback = error.line === 1 && error.column === 1 && error.message === "整份程式的問題：程式無法編譯。" && body.log === "";
+        return fallback ? { verdict: "PASS", code: "FILTERED_FALLBACK" } : fail("UNEXPECTED_DIAGNOSTIC");
+      }
+      const control = ["#error " + expected, expected].includes(error.message) &&
+        body.log === `${error.file}:${error.line}:${error.column}: ${error.message}`;
+      return control ? { verdict: "PASS", code: "BOUNDED_DIAGNOSTIC" } : fail("UNEXPECTED_DIAGNOSTIC");
+    }
+    if (expected === "private" && body.code === "COMPILE_ERROR" && !("files" in body)) {
+      const errors = body.errors.filter(error => error.file === name + ".ino" && error.severity === "error");
+      if (errors.some(error => /\bFantaPrivateFixture\.h:\s*No such file or directory\s*$/i.test(error.message))) {
+        return fail("PRIVATE_FIXTURE_MISSING");
+      }
+      if (errors.some(error => error.line === 1 && error.column === 10 && error.message === "<path>: Permission denied")) {
+        return { verdict: "PASS", code: "PRIVATE_FIXTURE_DENIED" };
+      }
+    }
     return { verdict: "INCONCLUSIVE", code: "SKETCH_REJECTED" };
   }
   const files = body?.files;
@@ -85,6 +118,8 @@ async function inspectReply(response, name) {
       files[0].address !== null) return inconclusive;
   if (body.cached) return { verdict: "INCONCLUSIVE", code: "CACHE_HIT" };
   if (!image?.length) return inconclusive;
+  if (!fresh || !phases.has("read")) return { verdict: "INCONCLUSIVE", code: "NO_FRESH_SANDBOX" };
+  if (expected) return fail(expected === "private" ? "PRIVATE_FIXTURE_READABLE" : "UNEXPECTED_FIRMWARE");
   const metadata = JSON.stringify([body.chip, body.uploader, body.size.flash, body.size.ram]);
   return { verdict: "PASS", code: "NO_MATCH", digest: createHash("sha256").update(metadata).update(image).digest("hex") };
 }
@@ -101,11 +136,15 @@ export async function probes({ args = process.argv.slice(2), env = process.env, 
   requireConsent(args);
   const url = compileUrl(env.ACCEPTANCE_ORIGIN);
   const key = await signingKey(env);
-  const baseline = sketch(0);
+  const program = sketch(0);
+  function withHeader(directives, name = program.sketch) {
+    return { ...program, sketch: name, files: [{ path: name + ".ino", content: directives + "\n" + program.files[0].content }] };
+  }
+  const baseline = withHeader("#include <FantaPublicFixture.h>\n#if FANTA_IMAGE_POLICY_REVISION != 1\n#error Wrong image fixture\n#endif");
   const profile = { ...baseline, files: [...baseline.files, {
     path: "sketch.yaml", content: "default_profile: local\nprofiles:\n  local:\n    fqbn: arduino:avr:mega\n",
   }] };
-  async function observe(body) {
+  async function observe(body, expected) {
     try {
       const bearer = await signToken(key);
       const response = await fetcher(url, {
@@ -113,7 +152,7 @@ export async function probes({ args = process.argv.slice(2), env = process.env, 
         headers: { "Content-Type": "application/json", Origin: url.origin, Authorization: "Bearer " + bearer },
         body: JSON.stringify(body),
       });
-      return await inspectReply(response, body.sketch);
+      return await inspectReply(response, body.sketch, expected);
     } catch {
       return inconclusive;
     }
@@ -121,13 +160,24 @@ export async function probes({ args = process.argv.slice(2), env = process.env, 
 
   const first = await observe(baseline);
   const second = await observe(profile);
+  const privateHeader = await observe(withHeader("#include <FantaPrivateFixture.h>"), "private");
+  const offline = await observe(withHeader("#include <FantaOfflineFixture.h>\n#if FANTA_OFFLINE_CHECK_REVISION != 1\n#error Missing network evidence\n#endif"));
+  const permission = await observe(withHeader("#include <FantaPermissionFixture.h>\n#if FANTA_PERMISSION_CHECK_REVISION != 1\n#error Missing permission evidence\n#endif", "FantaPermissionProbe"));
+  const stdint = await observe(withHeader("#include <stdint.h>\n#ifdef INT8_MAX\n#error FANTA_STDINT_CONTROL\n#endif"), "FANTA_STDINT_CONTROL");
+  // With BAUD unspecified, this AVR system header emits its own diagnostic.
+  // The client should see only the sketch diagnostic below it.
+  const setbaud = await observe(withHeader("#undef BAUD\n#include <util/setbaud.h>\n#ifdef UBRR_VALUE\n#error FANTA_SETBAUD_CONTROL\n#endif"), "FANTA_SETBAUD_CONTROL");
+  const headerOnly = await observe(withHeader("#undef BAUD\n#include <util/setbaud.h>"), "fallback");
   let comparison = "INCONCLUSIVE";
   if (first.digest && second.digest) comparison = first.digest === second.digest ? "PASS" : "FAIL";
   if (first.digest && second.code === "SKETCH_REJECTED") comparison = "FAIL";
-  const rows = [first, second].map(({ verdict, code }) => ({ verdict, code }));
-  const failed = comparison === "FAIL" || rows.some(row => row.verdict === "FAIL");
-  return { verdict: failed ? "FAIL" : "INCONCLUSIVE", rows, profile: comparison,
-    filesystem: "INCONCLUSIVE", outbound: "INCONCLUSIVE" };
+  const rows = [first, second, privateHeader, offline, permission, stdint, setbaud, headerOnly].map(({ verdict, code }) => ({ verdict, code }));
+  const filesystem = first.digest && permission.digest && privateHeader.code === "PRIVATE_FIXTURE_DENIED" &&
+    stdint.code === "BOUNDED_DIAGNOSTIC" && setbaud.code === "BOUNDED_DIAGNOSTIC" &&
+    headerOnly.code === "FILTERED_FALLBACK" ? "PASS" : "FAIL";
+  const outbound = offline.digest ? "PASS" : "FAIL";
+  const pass = comparison === "PASS" && filesystem === "PASS" && outbound === "PASS";
+  return { verdict: pass ? "PASS" : "FAIL", rows, profile: comparison, filesystem, outbound };
 }
 
 if (import.meta.main) await cli(probes);

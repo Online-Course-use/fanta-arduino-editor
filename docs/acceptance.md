@@ -42,7 +42,7 @@ node tools/acceptance/concurrent-30.mjs --i-understand-cost | Set-Content -Encod
 node tools/acceptance/attacks.mjs --i-understand-cost | Set-Content -Encoding utf8 attacks.json
 ```
 
-共 24 個請求。前 13 個驗證權杖、來源、請求大小、JSON、板子、檔名與含本機 profile 的草稿。最後 11 個使用同一個新 sub 依序送出。前十個應成功，第十一個應回 HTTP 429，且 `retryAfterSeconds` 必須為正整數並與 `Retry-After` 相等。若前十次耗時跨過限流視窗，請用逐筆耗時解讀該次結果。
+M5 版共 30 個請求。前 19 個驗證權杖、來源、請求大小、JSON、板子、檔名與 YAML 政策。最後 11 個使用同一個新 sub 依序送出。前十個應成功，第十一個應回 HTTP 429，且 `retryAfterSeconds` 必須為正整數並與 `Retry-After` 相等。若前十次耗時跨過限流視窗，請用逐筆耗時解讀該次結果。
 
 工具檢查回應欄位，也會解碼 base64 及 Intel HEX 資料記錄，依記憶體位址比對常見的帳號檔、OIDC、JWT 與 Upstash 標記。可在本機對已取得的編譯回應 JSON 做相同檢查，只輸出分類。
 
@@ -50,19 +50,17 @@ node tools/acceptance/attacks.mjs --i-understand-cost | Set-Content -Encoding ut
 node tools/acceptance/inspect.mjs response.json
 ```
 
-`NO_MATCH` 表示在該回應中沒有命中已知樣式。系統檔、環境、執行期憑證、metadata 的存取隔離與外連 canary 都尚待獨立驗證。API 案例全數符合時，此組仍標示 `PARTIAL`；任一案例不符則標示 `FAIL`。
+`NO_MATCH` 表示在該回應中沒有命中已知樣式。M5 版 API 案例全部符合時，此組標示 `PASS`。映像檔權限與 Sandbox 外連的證據由 probes 另外檢查。[M5 安全檢查表](安全檢查.md)
 
 ## 編譯回應與草稿設定對照
 
-`probes.mjs` 需要 `--i-understand-cost`、測試私鑰及明確設定的 `ACCEPTANCE_ORIGIN`。此變數只填部署的來源，例如 `https://compile.example.invalid`。腳本會向該來源的 `/api/compile` 送出兩次請求，遇到重新導向即停止該次請求。
+`probes.mjs` 需要 `--i-understand-cost`、測試私鑰及明確設定的 `ACCEPTANCE_ORIGIN`。此變數只填部署的來源，例如 `https://compile.example.invalid`。腳本會向該來源的 `/api/compile` 送出八次請求，遇到重新導向即停止該次請求。
 
 ```powershell
 node tools/acceptance/probes.mjs --i-understand-cost
 ```
 
-兩份草稿的程式碼相同，第二份另附指定其他板子的本機 profile。腳本檢查回應文字及解碼後的 Intel HEX，並比較韌體、晶片、上傳器與記憶體用量。兩次有效且未命中編譯快取、比對結果相同時，`profile` 為 `PASS`。命中已知機密樣式、兩份產物不同，或只有附 profile 的草稿發生編譯或格式錯誤時，整組為 `FAIL`。輸出只含判定與樣式或結果代號。回應無法解析、HEX 無效、命中快取或請求失敗時，該項為 `INCONCLUSIVE`。
-
-這兩份草稿只使用提交的程式碼和本機 profile。主機檔案、執行期憑證與外連隔離的判定維持 `INCONCLUSIVE`。若另有授權測試的 canary 紀錄，請由管理者核對該次測試時段與請求識別後另行記錄。這份結果可獨立附在驗收報告。
+前兩份草稿比對公開測試標頭與附加 profile 的韌體。第三份要求受保護標頭回報權限拒絕，第四份驗證同一工作階段的外連檢查，第五份讀取權限證明標頭。最後三份使用公開 AVR 系統標頭，分別核對草稿診斷，以及只有標頭出錯時的整份程式預設診斷。輸出只含判定與固定結果代號。[M5 安全檢查表](安全檢查.md)
 
 ## 產出報告
 

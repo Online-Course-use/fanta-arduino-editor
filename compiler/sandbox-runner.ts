@@ -63,14 +63,23 @@ function sandboxProblems(error: unknown): CompileProblem {
   return new CompileProblem("INTERNAL_ERROR");
 }
 
-function probe(session: SandboxSession, url: string, signal: AbortSignal, timeoutSeconds: number, direct = false) {
+async function probe(session: SandboxSession, url: string, signal: AbortSignal, timeoutSeconds: number, direct = false) {
   const seconds = String(timeoutSeconds);
   const options = ["--disable", "--silent", "--head", "--output", "/dev/null", "--connect-timeout", seconds, "--max-time", seconds];
   if (direct) options.push("--noproxy", "*");
-  return session.runCommand({ cmd: "curl", args: [...options, url], timeoutMs: timeoutSeconds * 1000 + 2000, signal });
+  let summary = "";
+  const stdout = new Writable({ write(chunk, _encoding, done) {
+    if (summary.length < 96) summary += chunk.toString().slice(0, 96);
+    done();
+  } });
+  const { exitCode } = await session.runCommand({ cmd: "curl", args: [...options, "--write-out",
+    "%{time_connect}|%{num_connects}|%{remote_ip}", url], timeoutMs: timeoutSeconds * 1000 + 2000, signal, stdout });
+  // A TLS or proxy error alone does not establish that no peer was reached.
+  const noPeer = [5, 6, 7, 28].includes(exitCode) && /^0\.0+\|0\|$/.test(summary);
+  return { exitCode, noPeer };
 }
 
-async function runCli(session: SandboxSession, args: string[], timeoutMs: number, signal: AbortSignal):
+async function runCli(session: SandboxSession, args: string[], timeoutMs: number, signal: AbortSignal, proofDirs: string[]):
   Promise<RunnerCommandOutput> {
   const limited = new AbortController();
   const commandSignal = AbortSignal.any([signal, limited.signal]);
@@ -88,7 +97,9 @@ async function runCli(session: SandboxSession, args: string[], timeoutMs: number
   const started = performance.now();
   try {
     const { exitCode } = await session.runCommand({
-      cmd: "arduino-cli", args, env: CLI_ENV, timeoutMs, signal: commandSignal,
+      cmd: "arduino-cli", args, env: proofDirs.length
+        ? { ...CLI_ENV, CPLUS_INCLUDE_PATH: proofDirs.join(":") }
+        : CLI_ENV, timeoutMs, signal: commandSignal,
       stdout: capture(stdout), stderr: capture(),
     });
     if (!limited.signal.aborted) {
@@ -192,8 +203,20 @@ export function createSandboxRunner(image: string | undefined, provider: Sandbox
         path: paths.sketch + "/" + path, content,
       })), { signal });
 
+      const proofDirs = [];
+      if (probes.every(result => result.noPeer)) proofDirs.push("/usr/local/share/arduino-avr/offline-proof");
+      if (input.sketch === "FantaPermissionProbe" && input.files.some(file =>
+        file.path === "FantaPermissionProbe.ino" && file.content.startsWith("#include <FantaPermissionFixture.h>\n"))) {
+        try {
+          const check = await session.runCommand({ cmd: "/usr/local/bin/arduino-image-smoke",
+            args: ["--check-permissions"], timeoutMs: 3000, signal });
+          if (check.exitCode === 0) proofDirs.push("/usr/local/share/arduino-avr/permission-proof");
+        } catch {
+          // A missing checker or a timeout leaves the receipt unavailable. The CLI still runs.
+        }
+      }
       timing?.begin("compile");
-      const { exitCode, stdout, outputLimited } = await runCli(session, compileArgs(input, paths), COMPILE_TIMEOUT_MS, signal);
+      const { exitCode, stdout, outputLimited } = await runCli(session, compileArgs(input, paths), COMPILE_TIMEOUT_MS, signal, proofDirs);
       let hex: string | undefined;
       if (exitCode === 0) {
         timing?.begin("read");
