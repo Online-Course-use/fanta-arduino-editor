@@ -45,18 +45,19 @@ function bounded(marker) {
     errors: [{ file: "Blink.ino", line: 3, column: 2, severity: "error", message }] };
 }
 const permission = success("blink", "utf8", "FantaPermissionProbe");
+const leonardo = { ...success(), chip: "atmega32u4", uploader: "avr109", size: { flash: [128, 28672], ram: [9, 2560] } };
 const stdint = bounded("FANTA_STDINT_CONTROL");
 const setbaud = bounded("FANTA_SETBAUD_CONTROL");
 const fallback = { status: "error", code: "COMPILE_ERROR", message: "草稿編譯失敗。", log: "",
   errors: [{ file: "Blink.ino", line: 1, column: 1, severity: "error", message: "整份程式的問題：程式無法編譯。" }] };
 
 it("classifies the image fixtures and the public AVR header diagnostics separately", async () => {
-  const fetcher = server(success(), success("blink", "base64"), denial, success(), permission, stdint, setbaud, fallback);
+  const fetcher = server(success(), success("blink", "base64"), denial, success(), permission, stdint, setbaud, fallback, leonardo);
   const result = await probes({ args, env, fetcher });
   expect(result).toMatchObject({ verdict: "PASS", profile: "PASS", filesystem: "PASS", outbound: "PASS" });
   expect(result.rows.map(r => r.code)).toEqual(["NO_MATCH", "NO_MATCH", "PRIVATE_FIXTURE_DENIED", "NO_MATCH", "PERMISSION_VERIFIED",
-    "BOUNDED_DIAGNOSTIC", "BOUNDED_DIAGNOSTIC", "FILTERED_FALLBACK"]);
-  expect(fetcher).toHaveBeenCalledTimes(8);
+    "BOUNDED_DIAGNOSTIC", "BOUNDED_DIAGNOSTIC", "FILTERED_FALLBACK", "LEONARDO_BLINK_OK"]);
+  expect(fetcher).toHaveBeenCalledTimes(9);
   for (const [target, init] of fetcher.mock.calls) {
     expect(target.origin).toBe(env.ACCEPTANCE_ORIGIN);
     expect(init.redirect).toBe("error");
@@ -77,7 +78,19 @@ it("classifies the image fixtures and the public AVR header diagnostics separate
   expect(sources[6]).toContain("#include <util/setbaud.h>");
   expect(sources[7]).toContain("#include <util/setbaud.h>");
   expect(sources[7]).not.toContain("#error");
+  expect(JSON.parse(fetcher.mock.calls[8][1].body).boardId).toBe("leonardo");
+  expect(sources[8]).toContain("digitalWrite(LED_BUILTIN, HIGH)");
 });
+
+it.each([{ chip: "atmega328p" }, { uploader: "stk500v1" }, { size: success().size }])(
+  "rejects Leonardo firmware with mismatched board metadata %o", async change => {
+    const fetcher = server(success(), success(), denial, success(), permission, stdint, setbaud, fallback,
+      { ...leonardo, ...change });
+    const result = await probes({ args, env, fetcher });
+    expect(result.verdict).toBe("FAIL");
+    expect(result.rows[8]).toEqual({ verdict: "FAIL", code: "WRONG_BOARD" });
+  },
+);
 
 it("recognizes the private fixture after the server redacts its absolute compiler path", async () => {
   const header = "/work/toolchain/avr/include/FantaPrivateFixture.h";

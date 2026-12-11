@@ -4,18 +4,22 @@
 
 ## 相容性
 
-2026-12-11，Production 已切換為新 runner 與映像 **1.0.2**，正式部署代號為 `5f7yx6kcc`。前一組是舊 runner 與映像 **1.0.1**，退回點為 `5teo0iytg`。新的映像參照會區分編譯快取。以下是需要啟動 Sandbox 時的錯配結果。
+**1.0.3 待發布。** 同一映像支援 Uno R3 與 Leonardo，建置時用兩塊板子的 FQBN 各編一次 Blink，保留各自的 `core.a`。新增 Keyboard 1.0.7 與 Mouse 1.0.1，兩者只支援 Leonardo。映像維持 1.0.2 的啟動介面、編譯身分與目錄，沿用現行 Sandbox runner。[Arduino AVR 1.8.8 板子資料](https://github.com/arduino/ArduinoCore-avr/blob/1.8.8/boards.txt) · [Keyboard](https://github.com/arduino-libraries/Keyboard/releases/tag/1.0.7) · [Mouse](https://github.com/arduino-libraries/Mouse/releases/tag/1.0.1)
 
-| Runner | SANDBOX_IMAGE | 學生端症狀與原因 |
+2026-12-11，Production 已切換為新 runner 與映像 **1.0.2**，正式部署代號為 `5f7yx6kcc`。前一組是舊 runner 與映像 **1.0.1**，退回點為 `5teo0iytg`。不同映像參照各自使用獨立的編譯快取。
+
+| 編輯器程式／runner | SANDBOX_IMAGE | 學生端症狀與原因 |
 | --- | --- | --- |
 | 新 | 1.0.1 | 舊映像缺少啟動程式，prepare 失敗，一般編譯也會回 503 BUSY。 |
 | 舊 | 1.0.2 | 若預設身分或掛載權限不符，新包裝腳本以 125 結束。舊 runner 將它當成學生的 COMPILE_ERROR，顯示「整份程式的問題：程式無法編譯。」並寫入 `:recent` 約 60 秒。 |
+| L1 程式 | 1.0.2 | Uno 正常。Leonardo 核心未預熱，首次編譯較慢，可能逾時。函式庫白名單會放行 Keyboard 與 Mouse，但草稿引入其中任一標頭時，舊映像會因找不到標頭而回 `COMPILE_ERROR`。 |
+| L1 前的正式程式 | 1.0.3 | Uno 正常。舊程式的板子清單只有 Uno，Leonardo 請求會在啟動 Sandbox 前回 `400 UNKNOWN_BOARD`。 |
 
-**切換門檻。** 編輯器 Vercel 專案使用 Pro，未連接 GitHub，由 CLI 部署。先記下正在服務的部署代號與映像，再於 Preview 設定候選 `SANDBOX_IMAGE`，核對編譯公鑰與 Sandbox runner 設定。在受保護的固定 Preview 部署驗證 probes 第 3、5 列與一般 Blink 新編譯。1.0.2 的 Preview 已通過 probes 8/8 並產生 Blink HEX。本次 Redis 的 Secret 無法複製至 Preview，快取與限流改在 Production 驗收。[環境設定與驗收步驟](安全檢查.md)
+**切換門檻。** 編輯器 Vercel 專案使用 Pro，未連接 GitHub，由 CLI 部署。先記下正在服務的部署代號與映像，再於 Preview 設定候選 `SANDBOX_IMAGE`，核對編譯公鑰與 Sandbox runner 設定。升至 1.0.3 前，須在同一個受保護的 Preview 確認第 3、5 列通過、一般 Uno Blink 新編譯成功，並取得 probes 第 9 列 `PASS LEONARDO_BLINK_OK`。1.0.2 的 Preview 已通過 probes 8/8 並產生 Blink HEX。本次 Redis 的 Secret 無法複製至 Preview，快取與限流改在 Production 驗收。[環境設定與驗收步驟](安全檢查.md)
 
-Preview 通過後，先將 Production 的 `SANDBOX_IMAGE` 設為相同的完整映像參照，再在乾淨的 checkout（`git status` 沒有變更，HEAD 為驗過的提交）用 CLI 部署同一提交，讓 runner 與映像一起生效。核對 Ready 狀態、正式網域所指的部署代號、提交與映像。若曾暫停 **Auto-assign Custom Production Domains**，在核對後恢復。1.0.2 的 Production 已通過快取 `miss` → `hit`、probes 8/8 與 attacks 30/30。[正式驗收結果](安全檢查.md)
+Preview 通過後，先將 Production 的 `SANDBOX_IMAGE` 設為相同的完整映像參照，再在乾淨的 checkout（`git status` 沒有變更，HEAD 為驗過的提交）用 CLI 部署同一提交，讓 L1 程式與 1.0.3 映像在同一次部署生效。核對 Ready 狀態、正式網域所指的部署代號、提交與映像。若曾暫停 **Auto-assign Custom Production Domains**，在核對後恢復。1.0.2 的 Production 已通過快取 `miss` → `hit`、probes 8/8 與 attacks 30/30。[正式驗收結果](安全檢查.md)
 
-**全站 BUSY 的回退。** 若一般 Blink 持續回 503 BUSY，且 Runtime Logs 出現身分、掛載或啟動失敗原因碼，暫停自動指派並在營隊平台以 `ARDUINO_ENABLED=false` 重新部署暫停公告。於編輯器 Pro 專案選 **Instant Rollback**，核對並選取 1.0.1 部署 `5teo0iytg`，讓舊 runner 與該次部署的映像設定一併恢復。核對正式網域、提交及映像，並在下次建置前核對 Production 的 `SANDBOX_IMAGE`。1.0.1 已知可讀受保護標頭，待安全配對重新驗收並核對 Production 後，才恢復自動指派並開放教室。[原因碼與檢查表](安全檢查.md) · [Vercel Instant Rollback](https://vercel.com/docs/instant-rollback)
+**全站 BUSY 的回退。** 若一般 Blink 持續回 503 BUSY，且 Runtime Logs 出現身分、掛載或啟動失敗原因碼，暫停自動指派並在營隊平台以 `ARDUINO_ENABLED=false` 重新部署暫停公告。在 **Instant Rollback** 選取升版前記錄的正式部署。從 1.0.3 退回時，選 L1 前的程式與 1.0.2 映像的配對，讓程式與映像一起退回。核對正式網域、提交及映像，並在下次建置前將 Production 的 `SANDBOX_IMAGE` 對齊退回版本。若從 1.0.2 退到 1.0.1，已記錄的部署為 `5teo0iytg`。1.0.1 已知可讀受保護標頭，待安全配對重新驗收並核對 Production 後，才恢復自動指派並開放教室。[原因碼與檢查表](安全檢查.md) · [Vercel Instant Rollback](https://vercel.com/docs/instant-rollback)
 
 ## 升版與發布
 
@@ -26,7 +30,7 @@ SDK 4.0.0 的 `Session.runCommand` 接受布林值 `sudo`，預設為 false，�
 1. 更新 Dockerfile 的基底 digest、Arduino CLI 版本與 Linux 64-bit SHA-256、AVR 核心版本，或更新 libraries.txt 的預裝函式庫版本。檢查函式庫範例仍能編譯。函式庫索引隨映像檔一併更新。 [Arduino CLI 發布檔](https://github.com/arduino/arduino-cli/releases/tag/v1.5.1) · [Arduino AVR 核心](https://github.com/arduino/ArduinoCore-avr/releases)
 2. 選用新的 X.Y.Z 版號。執行介面或目錄的破壞性變更升 X，工具鏈、核心或預裝函式庫版本的變更升 Y，索引與修補更新升 Z。每個發布標籤只對應一份映像。M4 的編譯指紋要納入完整映像參照中的版號或 digest，升版後會產生新的指紋。
 3. 設定儲存庫的 GitHub Actions Variables `VERCEL_TEAM_SLUG`、`VERCEL_TEAM_ID`，並建立名為 `image-publish` 的 GitHub Environment。在該環境設定 Required reviewers、啟用 Prevent self-review，並將可部署分支限定為 `main`。VCR 的 GitHub OIDC 政策須信任該儲存庫的發布環境。登入使用團隊 ID，映像名稱使用團隊 slug。 [VCR 登入 Action 的參數](https://github.com/vercel/vcr-action/tree/v1/login)
-4. 在 Actions 選擇 `main`，手動執行 **Publish Arduino AVR image** 並輸入新版本。build 工作核對 Docker 測試映像與 zstd OCI 映像的根檔案系統，在無網路的容器內編譯 Blink 和十支函式庫範例。映像以 Blink 和 default 警告等級預熱，只保留核心快取；smoke 以另一份 Pulse 草稿與 all 警告等級核對命中。環境核准後，publish 工作依 artifact ID 取得同一次建置的 OCI，核對 manifest digest，再以 OIDC 登入並發布。 [Docker 多重匯出](https://docs.docker.com/build/exporters/) · [Skopeo digest 選項](https://github.com/containers/skopeo/blob/v1.13.3/docs/skopeo-copy.1.md) · [上傳 Action](https://github.com/actions/upload-artifact/releases/tag/v4.6.2) · [下載 Action](https://github.com/actions/download-artifact/releases/tag/v4.3.0)
+4. 在 Actions 選擇 `main`，手動執行 **Publish Arduino AVR image** 並輸入新版本。build 工作核對 Docker 測試映像與 zstd OCI 映像的根檔案系統，在無網路容器內確認兩塊板子的 Blink 都產生 HEX 並命中核心快取。逐一編譯預裝函式庫的最小草稿，Keyboard 與 Mouse 必須在 Leonardo 成功、在 Uno 出現對應的編譯錯誤。其餘預裝函式庫須在兩板均成功。失敗項目會按板子列出並停止發布。環境核准後，publish 工作依 artifact ID 取得同一次建置的 OCI，核對 manifest digest，再以 OIDC 登入並發布。 [Docker 多重匯出](https://docs.docker.com/build/exporters/) · [Skopeo digest 選項](https://github.com/containers/skopeo/blob/v1.13.3/docs/skopeo-copy.1.md) · [上傳 Action](https://github.com/actions/upload-artifact/releases/tag/v4.6.2) · [下載 Action](https://github.com/actions/download-artifact/releases/tag/v4.3.0)
 5. 從工作流程摘要取得完整的映像標籤與 digest，供 SANDBOX_IMAGE 設定及升版紀錄使用。發布路徑格式為 vcr.vercel.com/<team-slug>/fanta-arduino-editor/arduino-avr:<版本>。發布工作序列化，同 tag 已存在或無法確認其不存在時停止。請用這個工作流程管理發布標籤，避免其他寫入途徑與同一 tag 的檢查競速。
 
 ## 確認映像檔大小

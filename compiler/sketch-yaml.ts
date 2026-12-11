@@ -1,3 +1,4 @@
+import { profileForBoard, type BoardConfig } from "../boards/index.js";
 import { CompileProblem } from "./problem.js";
 import type { LibraryVersion } from "./runner.js";
 
@@ -29,14 +30,14 @@ function parseLibrary(value: string): LibraryVersion | undefined {
 }
 
 // Read block mappings and scalar library items in the Arduino CLI profile format.
-export function parseSketchLibraries(source: string, onUnsupported?: (entry: string) => void): LibraryVersion[] {
+export function parseSketchLibraries(source: string, onUnsupported?: (entry: string) => void, board?: BoardConfig): LibraryVersion[] {
   if (Buffer.byteLength(source, "utf8") > MAX_YAML_BYTES) {
     throw new CompileProblem("TOO_LARGE", "sketch.yaml 超過 16 KB。");
   }
 
-  const libraries = new Map<string, LibraryVersion>();
+  const profiles: string[] = [];
+  const declarations: { profile?: string; item: string }[] = [];
   const parents: { indent: number; key: string }[] = [];
-  let libraryCount = 0;
 
   for (const rawLine of source.split(/\r?\n/)) {
     if (/\p{Cc}/u.test(rawLine)) invalidYaml();
@@ -63,19 +64,8 @@ export function parseSketchLibraries(source: string, onUnsupported?: (entry: str
       (parents.length === 3 && parents[0].key === "profiles" && parents[2].key === "libraries");
 
     if (libraryList && sequence) {
-      const item = data.slice(2).trim();
-      const mapping = /^([A-Za-z_][A-Za-z0-9_ -]*):(?:\s+(.*)|$)/.exec(item);
-      if (++libraryCount > MAX_LIBRARIES) invalidYaml();
-      if (mapping && mapping[1].trimEnd() !== "dependency") {
-        onUnsupported?.(item);
-        continue;
-      }
-      const library = parseLibrary(mapping ? (mapping[2] ?? "").trim() : item);
-      if (!library) continue;
-      const key = library.name.toLowerCase();
-      const previous = libraries.get(key);
-      if (previous && previous.version !== library.version) invalidYaml();
-      libraries.set(key, library);
+      declarations.push({ profile: parents.length === 3 ? parents[1].key : undefined, item: data.slice(2).trim() });
+      if (declarations.length > MAX_LIBRARIES) invalidYaml();
       continue;
     }
 
@@ -85,7 +75,11 @@ export function parseSketchLibraries(source: string, onUnsupported?: (entry: str
       if (libraryList) invalidYaml();
       continue;
     }
-    const key = mapping[1].trim();
+    let key = mapping[1].trim();
+    if (parents.length === 1 && parents[0].key === "profiles") {
+      key = key.replace(/^(['"])(.*)\1$/, "$2");
+      profiles.push(key);
+    }
     const value = (mapping[2] ?? "").trim();
     const isLibraryKey = key === "libraries" &&
       (parents.length === 0 || (parents.length === 2 && parents[0].key === "profiles"));
@@ -97,5 +91,21 @@ export function parseSketchLibraries(source: string, onUnsupported?: (entry: str
     }
   }
 
+  const selected = board && profileForBoard(profiles, board);
+  const libraries = new Map<string, LibraryVersion>();
+  for (const { profile, item } of declarations) {
+    if (selected !== undefined && profile !== undefined && profile !== selected) continue;
+    const mapping = /^([A-Za-z_][A-Za-z0-9_ -]*):(?:\s+(.*)|$)/.exec(item);
+    if (mapping && mapping[1].trimEnd() !== "dependency") {
+      onUnsupported?.(item);
+      continue;
+    }
+    const library = parseLibrary(mapping ? (mapping[2] ?? "").trim() : item);
+    if (!library) continue;
+    const key = library.name.toLowerCase();
+    const previous = libraries.get(key);
+    if (previous && previous.version !== library.version) invalidYaml();
+    libraries.set(key, library);
+  }
   return [...libraries.values()];
 }

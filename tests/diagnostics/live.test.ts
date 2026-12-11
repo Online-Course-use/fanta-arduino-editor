@@ -14,10 +14,25 @@ function setup() {
   const store = createSketchStore({ name: "Blink", files: [{ path: "Blink.ino", content: "" }] });
   const publish = vi.fn(), run = vi.fn<typeof compile>().mockResolvedValue(failed);
   const live = createLiveDiagnostics({ settings, store, getToken: async () => "fixture", canCompile: () => true,
-    boardId: "uno-r3", publish, run });
+    boardId: () => settings.get().boardId, publish, run });
   function edit(content: string) { store.setContent("Blink.ino", content); live.changed(); }
   return { settings, store, live, publish, run, edit };
 }
+
+it("discards a pending check and diagnoses the same sketch for the newly selected board", async () => {
+  const { settings, live, publish, run } = setup();
+  let finish!: (response: CompileResponse) => void;
+  run.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  settings.update({ liveDiagnostics: true });
+  await vi.advanceTimersByTimeAsync(3000);
+  settings.update({ boardId: "leonardo" });
+  expect(run.mock.calls[0][1].signal?.aborted).toBe(true);
+  finish(failed);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(run.mock.calls.map(([body]) => body.boardId)).toEqual(["uno-r3", "leonardo"]);
+  expect(publish).toHaveBeenCalledTimes(1);
+  live.dispose();
+});
 
 it("defaults off, debounces for three seconds, skips identical content and does not repeat failures", async () => {
   const { settings, live, publish, run, edit } = setup();

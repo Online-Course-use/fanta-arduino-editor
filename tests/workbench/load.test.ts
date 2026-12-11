@@ -49,6 +49,22 @@ it("does not reconfigure Monaco when only panel height or warnings change", () =
   } finally { bench.dispose(); }
 });
 
+it("shows the saved board and updates the toolbar and status bar when the board changes", () => {
+  const controls = mockDocument();
+  const settings = createSettings({ getItem: () => '{"boardId":"leonardo"}', setItem: vi.fn() });
+  const root = new TestElement();
+  const bench = createWorkbench(root as unknown as HTMLElement, createSketchStore(), settings);
+  try {
+    const button = controls.find(node => node.dataset.accessible === "cmd.board")!;
+    const status = root.children[3];
+    for (const name of ["Arduino Leonardo", "Arduino Uno R3"]) {
+      expect(button.textContent).toContain(name);
+      expect(status.children.some(node => node.textContent.startsWith(name))).toBe(true);
+      if (name === "Arduino Leonardo") settings.update({ boardId: "uno-r3" });
+    }
+  } finally { bench.dispose(); }
+});
+
 it("suspends workbench shortcuts while a picker dialog is open and resumes them on close", () => {
   mockDocument();
   vi.stubGlobal("HTMLInputElement", class extends TestElement {});

@@ -37,7 +37,7 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
   const sidebar = element("aside", "sidebar");
   const sidebarHeading = element("h2", "pane-heading");
   const files = element("div", "file-list");
-  const managers = createManagers(store, report);
+  const managers = createManagers(store, report, settings.currentBoard);
   files.id = "sketch-files";
   managers.boards.id = "boards-manager";
   managers.panel.id = "library-manager";
@@ -95,7 +95,7 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
   root.replaceChildren(menu.bar, toolbar, workspace, status, dialogs.dialog);
   const disposeSplitter = bindPanelSplitter(stack, divider, settings);
   let active = store.get().name + ".ino";
-  let board = "Arduino Uno R3";
+  let board = settings.currentBoard().name;
   let port: string | null = null;
   let saveState: SaveState = { state: "disabled" };
   let position = { line: 1, column: 1 };
@@ -118,7 +118,7 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
   let busy = false;
   function available(command: Command) {
     if (command === "format" && fileLanguage(active) !== "cpp") return false;
-    return !(busy && ["verify", "upload", "export", "board", "choosePort"].includes(command)) &&
+    return !(busy && ["verify", "upload", "export", "board", "selectBoard", "choosePort"].includes(command)) &&
       enabled(command, store.readonly(), store.canUndoReplace());
   }
   function run(command: Command) {
@@ -245,6 +245,11 @@ export function createWorkbench(root: HTMLElement, store: SketchStore, settings:
   let appearance = settings.get();
   function configure() {
     const next = settings.get();
+    if (appearance.boardId !== next.boardId) {
+      board = settings.currentBoard().name;
+      managers.refresh();
+      refreshStatus();
+    }
     if (root.dataset.theme !== next.theme) root.dataset.theme = next.theme;
     // A locale change also updates Monaco's textbox label.
     if (appearance.theme !== next.theme || appearance.fontSize !== next.fontSize || editorLanguage !== locale())

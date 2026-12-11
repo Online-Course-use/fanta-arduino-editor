@@ -1,5 +1,7 @@
 import { button, element, label, accessible } from "./dom.js";
 import type { MessageKey } from "../i18n/index.js";
+import type { BootloaderRequest } from "../serial/bootloader.js";
+import { uploadMessages } from "../upload/messages.js";
 
 export interface Choice { id: string; name: string; category?: string }
 export function chooseInDialog(root: HTMLElement, title: MessageKey, prompt: MessageKey, signal: AbortSignal,
@@ -57,6 +59,42 @@ export function chooseInDialog(root: HTMLElement, title: MessageKey, prompt: Mes
     dialog.showModal();
     (choices ? select : cancel).focus();
   });
+}
+
+export function promptBootloader({ board, signal, deadline, choose }: BootloaderRequest) {
+  if (signal.aborted) return;
+  const dialog = element("dialog", "workbench-dialog");
+  dialog.setAttribute("aria-label", uploadMessages.bootTitle);
+  const header = element("header");
+  const title = element("h2");
+  title.textContent = uploadMessages.bootTitle;
+  header.append(title);
+  const body = element("div", "dialog-body");
+  const description = element("p");
+  description.textContent = uploadMessages.bootPrompt(board.bootloaderUsb!.map(ids => ids.join(":")).join("、"));
+  const clock = element("p");
+  clock.setAttribute("role", "timer");
+  const pick = element("button", "primary");
+  pick.textContent = uploadMessages.chooseBoot;
+  pick.onclick = async () => {
+    pick.disabled = true;
+    try { await choose(); } finally { pick.disabled = false; }
+  };
+  body.append(description, clock, pick);
+  dialog.append(header, body);
+  document.body.append(dialog);
+  const tick = () => { clock.textContent = uploadMessages.countdown(Math.max(0, Math.ceil((deadline - performance.now()) / 1000))); };
+  tick();
+  const timer = setInterval(tick, 250);
+  const close = () => {
+    clearInterval(timer);
+    signal.removeEventListener("abort", close);
+    dialog.remove();
+  };
+  signal.addEventListener("abort", close, { once: true });
+  dialog.onclose = close;
+  dialog.showModal();
+  pick.focus();
 }
 
 export function chooseFile(root: HTMLElement, signal: AbortSignal): Promise<File | null> {

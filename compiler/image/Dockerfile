@@ -1,7 +1,7 @@
 FROM --platform=linux/amd64 docker.io/library/buildpack-deps:bookworm-curl@sha256:d1f028369772013fe9aa1634329843d4ad1a6f22ab0b265f752cea293bbaedae
 
 ARG TARGETARCH
-LABEL org.opencontainers.image.version="1.0.2"
+LABEL org.opencontainers.image.version="1.0.3"
 ENV ARDUINO_CLI_VERSION=1.5.1 \
     ARDUINO_CLI_SHA256=28a8e119c498a25607821c36cb2dc49e8463941b261a0d99091baa7bc692dd2b \
     ARDUINO_AVR_VERSION=1.8.8 \
@@ -64,10 +64,12 @@ RUN set -eu; \
     test -s /work/toolchain/package_index.json; \
     test -s /work/toolchain/library_index.json; \
     install -D /usr/local/share/arduino-avr/Blink/Blink.ino /work/src/Blink/Blink.ino; \
-    arduino-cli compile --fqbn arduino:avr:uno --warnings default \
-      --output-dir /work/out /work/src/Blink; \
-    test -s /work/out/Blink.ino.hex; \
-    test -n "$(find /work/cache/cores -type f -name core.a -readable -print -quit)"; \
+    for board in uno leonardo; do \
+      arduino-cli compile --fqbn "arduino:avr:$board" --warnings default \
+        --output-dir "/work/out/$board" /work/src/Blink; \
+      test -s "/work/out/$board/Blink.ino.hex"; \
+    done; \
+    test "$(find /work/cache/cores -type f -name core.a -readable | wc -l)" -eq 2; \
     rm -rf -- /work/downloads /work/src /work/cache/sketches /work/out; \
     install -d -m 1777 /work/src; \
     install -d -m 0755 /work/out

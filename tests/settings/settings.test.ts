@@ -9,7 +9,7 @@ it("round-trips only preferences and synchronously applies the saved language", 
   const settings = createSettings(storage);
   const listener = vi.fn();
   const off = settings.subscribe(listener);
-  const expected = { theme: "dark", language: "en", warnings: "all", fontSize: 19, panelHeight: 340, liveDiagnostics: true } as const;
+  const expected = { boardId: "leonardo", theme: "dark", language: "en", warnings: "all", fontSize: 19, panelHeight: 340, liveDiagnostics: true } as const;
   settings.update(expected);
   expect(locale()).toBe("en");
   expect(listener).toHaveBeenCalledWith(expected);
@@ -28,7 +28,9 @@ it("recovers from corrupt, partial and inaccessible browser storage", () => {
   settings.update({ fontSize: NaN });
   expect(settings.get().fontSize).toBe(18);
   const partial = createSettings({ ...broken, getItem: () => '{"theme":"dark","language":"es","fontSize":0,"warnings":"loud"}' });
-  expect(partial.get()).toEqual({ theme: "dark", language: "zh-TW", fontSize: 14, warnings: "default", liveDiagnostics: false });
+  expect(partial.get()).toEqual({ boardId: "uno-r3", theme: "dark", language: "zh-TW", fontSize: 14, warnings: "default", liveDiagnostics: false });
+  partial.update({ boardId: "__proto__" });
+  expect(partial.currentBoard().id).toBe("uno-r3");
   expect(partial.get().panelHeight).toBeUndefined();
   partial.update({ panelHeight: 250 });
   for (const invalid of [-1, 0, 1.5, Infinity, NaN]) partial.update({ panelHeight: invalid });

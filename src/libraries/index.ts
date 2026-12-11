@@ -5,6 +5,7 @@ export interface Library {
   version: string;
   header: string;
   dependencies: string[];
+  boards?: readonly string[];
   description: { en: string; "zh-TW": string };
   builtin?: boolean;
 }

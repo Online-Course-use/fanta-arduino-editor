@@ -30,7 +30,7 @@ function keysUnder(source: string, key: string): string[] {
 
 describe("Arduino AVR image", () => {
   it("ships a restricted compiler launcher and checks its effective permissions", () => {
-    expect(dockerfile).toContain('org.opencontainers.image.version="1.0.2"');
+    expect(dockerfile).toContain('org.opencontainers.image.version="1.0.3"');
     expect(dockerfile).toContain("chown root:root /etc; chmod 0755 /etc");
     expect(dockerfile).toContain("chmod 0400 /etc/fanta-image-check/FantaPrivateFixture.h");
     expect(dockerfile).toContain("chmod 0444 /etc/fanta-image-check/FantaPublicFixture.h");
@@ -58,7 +58,7 @@ describe("Arduino AVR image", () => {
     expect(dockerfile).toContain("ARDUINO_CLI_SHA256=28a8e119c498a25607821c36cb2dc49e8463941b261a0d99091baa7bc692dd2b");
     expect(dockerfile).toContain("ARDUINO_AVR_VERSION=1.8.8");
     expect(dockerfile).toContain("ARDUINO_AVR_VERSION=" + avrPackage.version + " ");
-    expect(avrPackage.board.verified).toBe(true);
+    expect(avrPackage.boards.filter(board => board.verified).map(board => board.id)).toEqual(["uno-r3", "leonardo"]);
     expect(dockerfile).toContain("sha256sum --check --strict");
     expect(dockerfile.indexOf("sha256sum --check")).toBeLessThan(dockerfile.indexOf("tar -xzf"));
     expect(dockerfile).toContain('core install "arduino:avr@$ARDUINO_AVR_VERSION"');
@@ -76,7 +76,9 @@ describe("Arduino AVR image", () => {
     expect(smoke).toMatch(/^done < \/usr\/local\/share\/arduino-avr\/libraries\.txt$/m);
     expect(smoke).not.toMatch(/\|\|\s*true/);
     expect(smoke).toContain("example \"$header\"");
-    expect(smoke).toContain('test -s "$scratch/out/$sketch/$sketch.ino.hex"');
+    expect(smoke).toContain('! -s "$out/$sketch.ino.hex"');
+    expect(smoke).toContain('grep -Eq "error:.*$library');
+    expect(smoke).toContain('cat "$failures" >&2');
   });
 
   it("sets runtime paths explicitly and keeps the indexes and warm core available to a non-root user", () => {
@@ -92,7 +94,12 @@ describe("Arduino AVR image", () => {
     expect(dockerfile).toContain("core update-index");
     expect(dockerfile).toContain("lib update-index");
     expect(dockerfile + smoke).not.toContain("--build-path");
-    expect(dockerfile).toContain("--output-dir /work/out /work/src/Blink");
+    for (const source of [dockerfile, smoke]) {
+      expect(source).toContain("for board in uno leonardo");
+      expect(source).toContain('--fqbn "arduino:avr:$board"');
+    }
+    expect(dockerfile).toContain('--output-dir "/work/out/$board" /work/src/Blink');
+    expect(dockerfile).toContain('| wc -l)" -eq 2');
     expect(dockerfile).toMatch(/rm -rf -- [^\n]*\/work\/cache\/sketches/);
     for (const source of [dockerfile, smoke]) expect(source).toContain("find /work/cache/cores -type f -name core.a");
     expect(smoke).toContain("--warnings all --verbose");

@@ -1,18 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { CompileResponse, CompileSuccess, SketchFile } from "../shared/compile-contract.js";
+import type { CompileResponse, CompileSuccess } from "../shared/compile-contract.js";
 import { CompileProblem } from "./problem.js";
 import type { compileRedis } from "./redis.js";
 import { compileArgs, sandboxPaths, type RunnerInput } from "./runner.js";
 
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
-export function fingerprint(image: string, input: RunnerInput, options: Record<string, unknown>, files: SketchFile[]) {
+export function fingerprint(image: string, input: RunnerInput, options: Record<string, unknown>) {
   const args = compileArgs(input, sandboxPaths(input.sketch));
   const parts = [
-    image, input.board.id, input.board.fqbn, input.board.uploader, input.sketch,
+    "board-profiles-v1", image, input.board.id, input.board.fqbn, input.board.uploader, input.sketch,
     Object.entries(options).sort(([a], [b]) => compare(a, b)), input.warnings, args,
     input.libraries.map(({ name, version }) => [name, version]).sort(([a], [b]) => compare(a, b)),
-    files.map(({ path, content }) => [path, content]).sort(([a], [b]) => compare(a, b)),
+    input.files.map(({ path, content }) => [path, content]).sort(([a], [b]) => compare(a, b)),
   ];
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }

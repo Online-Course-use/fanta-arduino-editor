@@ -12,5 +12,5 @@ export interface SerialPort extends EventTarget {
 
 export interface Serial extends EventTarget {
   getPorts(): Promise<SerialPort[]>;
-  requestPort(): Promise<SerialPort>;
+  requestPort(options?: { filters: { usbVendorId: number; usbProductId: number }[] }): Promise<SerialPort>;
 }

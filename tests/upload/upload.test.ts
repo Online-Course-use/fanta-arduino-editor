@@ -133,6 +133,21 @@ describe("STK500v1 uploader through a simulated bootloader", () => {
     expect(port.readable).toBeNull();
   });
 
+  it("honors the upload button signal between Uno pages and closes the serial port", async () => {
+    const { port, commands } = simulateBootloader();
+    const ports = createPortManager(new TestSerial([port]), [board]);
+    await ports.choose();
+    const lease = await ports.acquire("upload");
+    const cancel = new AbortController();
+    try {
+      await expect(uploader.upload(lease, board, [artifact], () => cancel.abort(),
+        { ports, promptBootloader: vi.fn(), signal: cancel.signal })).rejects.toMatchObject({ code: "UPLOAD_INTERRUPTED" });
+    } finally { await lease.release(); }
+    expect(commands().filter(cmd => cmd === CMD.PROG_PAGE)).toHaveLength(1);
+    expect(commands()).not.toContain(CMD.READ_PAGE);
+    expect(port.readable).toBeNull();
+  });
+
   it("retries an unanswered sync and distinguishes a bootloader that never replies", async () => {
     const transport = {
       clear: vi.fn(),

@@ -1,0 +1,25 @@
+{
+  "id": "leonardo",
+  "name": "Arduino Leonardo",
+  "platform": "arduino:avr",
+  "fqbn": "arduino:avr:leonardo",
+  "chip": "atmega32u4",
+  "image": "arduino-avr",
+  "uploader": "avr109",
+  "uploadOptions": {
+    "baud": 57600,
+    "pageSize": 128,
+    "maxBytes": 28672,
+    "signature": "1e9587"
+  },
+  "usb": [
+    ["2341", "8036"],
+    ["2A03", "8036"]
+  ],
+  "bootloaderUsb": [
+    ["2341", "0036"],
+    ["2A03", "0036"]
+  ],
+  "monitorBaud": 9600,
+  "verified": true
+}

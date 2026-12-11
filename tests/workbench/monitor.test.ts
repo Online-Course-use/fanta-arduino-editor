@@ -71,6 +71,11 @@ it("batches received data into one frame, sends the chosen ending, and disables 
   } satisfies MonitorSession;
   const start = vi.fn(async () => { state("running"); });
   const panel = createMonitorPanel(session, [9600, 115200], 9600, start, vi.fn());
+  // After the controls mount, each log row only needs its own textContent.
+  // Avoid constructing a full TestElement with a Vitest spy for each of the 10,000 rows.
+  const createElement = document.createElement.bind(document);
+  vi.spyOn(document, "createElement").mockImplementation((tag, options) =>
+    tag === "span" ? { textContent: "" } as HTMLSpanElement : createElement(tag, options));
   const input = controls.find(c => c.dataset.accessible === "serial.input")!;
   const ending = controls.find(c => c.dataset.accessible === "serial.ending")!;
   const baud = controls.find(c => c.dataset.accessible === "serial.baud")!;

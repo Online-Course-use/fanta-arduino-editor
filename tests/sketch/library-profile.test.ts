@@ -1,12 +1,43 @@
 import { expect, it, vi } from "vitest";
+import { getBoard } from "../../boards/index.js";
 import { parseSketchLibraries } from "../../compiler/sketch-yaml.js";
 import { findLibrary } from "../../src/libraries/index.js";
 import { editLibrary, readProfile } from "../../src/sketch/library-profile.js";
-import { createSketchStore } from "../../src/sketch/model.js";
+import { blankSketch, createSketchStore } from "../../src/sketch/model.js";
 
 const servo = findLibrary("Servo")!;
 const dht = findLibrary("DHT sensor library")!;
 const main = { path: "Blink.ino", content: "void setup() {}" };
+
+it("keeps the default custom profile in older Uno sketches", () => {
+  const source = "default_profile: class\nprofiles:\n  other: {}\n  class:\n    fqbn: arduino:avr:mega\n";
+  expect(readProfile(source).profileName).toBe("class");
+});
+
+it("keeps an Uno board-ID profile without an FQBN intact when adding a Leonardo library", () => {
+  const yaml = "profiles:\n  uno-r3: {}\n";
+  const leonardo = getBoard("leonardo")!;
+  const edited = readProfile(yaml, undefined, leonardo).insert(findLibrary("Mouse")!);
+  expect(edited).toContain("  uno-r3: {}");
+  expect(parseSketchLibraries(edited, undefined, getBoard("uno-r3"))).toEqual([]);
+  expect(parseSketchLibraries(edited, undefined, leonardo)).toEqual([{ name: "Mouse", version: "1.0.1" }]);
+});
+
+it("adds a Leonardo profile without changing the Uno profile or its pins", () => {
+  const leonardo = getBoard("leonardo")!;
+  const keyboard = findLibrary("Keyboard")!;
+  const unoYaml = readProfile("").insert(servo);
+  const files = editLibrary([main, { path: "sketch.yaml", content: unoYaml }], main.path,
+    keyboard, true, true, undefined, leonardo);
+  expect(files[0].content).toContain("#include <Keyboard.h>");
+  expect(files[1].content).toContain("  leonardo:\n    fqbn: arduino:avr:leonardo");
+  expect(files[1].content).toContain(unoYaml.slice("profiles:\n".length));
+  const profile = readProfile(files[1].content, undefined, leonardo);
+  expect(profile.profileName).toBe("leonardo");
+  expect(profile.pins.map(p => p.name)).toEqual(["Keyboard"]);
+  expect(readProfile(files[1].content).pins.map(p => p.name)).toEqual(["Servo"]);
+});
+
 it("pins dependencies once and optionally inserts only the requested header", () => {
   const files = editLibrary([main], main.path, dht, true, false);
   expect(files[0]).toEqual(main);
@@ -46,12 +77,19 @@ it.each(["", "profiles: {} # legacy\n", "profiles:\n    uno: {} # empty",
   expect(readProfile(removed).insert(servo)).toBe(withServo);
 });
 
-it("protects conflicting versions across profiles and the server declaration limit", () => {
+it("keeps independent board pins and enforces the document declaration limit", () => {
   const multi = "profiles:\n  uno: {}\n  old:\n    libraries:\n    - servo (0.1)";
-  expect(() => readProfile(multi).insert(servo)).toThrow();
+  expect(readProfile(multi).insert(servo)).toContain("Servo (1.3.0)");
   const full = "libraries:\n" + Array.from({ length: 20 }, (_, i) => "- Old" + i + " (1.0)").join("\n");
   expect(() => readProfile(full).insert(servo)).toThrow();
   expect(() => readProfile("profiles: [not-a-profile]")).toThrow();
+});
+
+it.each(["leonardo", "uno-r3"])("creates a new sketch with the current board profile (%s)", id => {
+  const board = getBoard(id)!;
+  const yaml = blankSketch("Blink", board).files.find(file => file.path === "sketch.yaml")!.content;
+  expect(yaml).toContain("fqbn: " + board.fqbn);
+  expect(readProfile(yaml, undefined, board).profileName).toBe(board.fqbn.split(":")[2]);
 });
 it("updates YAML and source in one revision and preserves the snapshot on a rejected edit", () => {
   const store = createSketchStore({ name: "Blink", files: [main] });

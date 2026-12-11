@@ -57,7 +57,7 @@ async function openEditor() {
   api.editor.createModel.mockImplementation(model);
   const edits = vi.fn<(path: string, text: string) => void>();
   const editor = createCodeEditor({} as HTMLElement,
-    { theme: "dark", fontSize: 17, warnings: "all", language: "en" }, edits, vi.fn());
+    { boardId: "uno-r3", theme: "dark", fontSize: 17, warnings: "all", language: "en" }, edits, vi.fn());
   return { editor, surface, edits, active: () => active,
     models: () => api.editor.createModel.mock.results.map(result => result.value as ReturnType<typeof model>) };
 }

@@ -1,4 +1,5 @@
 import { validateSketch } from "../../shared/sketch-rules.js";
+import type { BoardConfig } from "../../boards/index.js";
 import type { Sketch, SketchStore } from "./types.js";
 
 const errorKeys = {
@@ -28,9 +29,12 @@ export function checkSketch(sketch: Sketch): Sketch {
   return sketch;
 }
 
-export function blankSketch(name = "Sketch"): Sketch {
+export function blankSketch(name = "Sketch", board?: BoardConfig): Sketch {
   const content = "void setup() {\n  // put your setup code here, to run once:\n\n}\n\nvoid loop() {\n  // put your main code here, to run repeatedly:\n\n}\n";
-  return checkSketch({ name, files: [{ path: name + ".ino", content }] });
+  const files = [{ path: name + ".ino", content }];
+  if (board) files.push({ path: "sketch.yaml",
+    content: `profiles:\n  ${board.fqbn.split(":")[2]}:\n    fqbn: ${board.fqbn}\n    libraries: []\n` });
+  return checkSketch({ name, files });
 }
 
 function copy(s: Sketch): Sketch {

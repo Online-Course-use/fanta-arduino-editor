@@ -6,7 +6,7 @@ import type { SketchStore } from "../sketch/types.js";
 interface Services {
   store: SketchStore;
   settings: SettingsStore;
-  boardId: string;
+  boardId(): string;
   getToken: Parameters<typeof compile>[1]["getToken"];
   canCompile(): boolean;
   publish(diagnostics: CompileDiagnostic[]): void;
@@ -41,7 +41,7 @@ export function createLiveDiagnostics({ store, settings, boardId, getToken, canC
     if (!enabled()) return;
     const { name, files } = store.get();
     const revision = store.revision();
-    const body: CompileRequest = { sketch: name, files, boardId, boardOptions: {}, warnings: settings.get().warnings };
+    const body: CompileRequest = { sketch: name, files, boardId: boardId(), boardOptions: {}, warnings: settings.get().warnings };
     const serialized = JSON.stringify(body);
     if (serialized === previousBody) {
       if (!hasProblems && previousDiagnostics.length) { publish(previousDiagnostics); hasProblems = true; }
@@ -53,7 +53,7 @@ export function createLiveDiagnostics({ store, settings, boardId, getToken, canC
     request = job;
     try {
       const result = await run(body, { getToken, signal: job.signal, retry: false });
-      if (job.signal.aborted || !enabled() || store.revision() !== revision) return;
+      if (job.signal.aborted || !enabled() || store.revision() !== revision || body.boardId !== boardId()) return;
       if (result.status === "success") previousDiagnostics = result.warnings;
       else if (result.code === "COMPILE_ERROR") previousDiagnostics = result.errors;
       else {
@@ -72,11 +72,12 @@ export function createLiveDiagnostics({ store, settings, boardId, getToken, canC
     if (enabled()) timer = setTimeout(() => { void check(); }, Math.max(3000, backoffUntil - Date.now()));
   }
   const unsubscribe = settings.subscribe(next => {
-    const relevant = next.liveDiagnostics !== lastSettings.liveDiagnostics || next.warnings !== lastSettings.warnings;
+    const boardChanged = next.boardId !== lastSettings.boardId;
+    const relevant = boardChanged || next.liveDiagnostics !== lastSettings.liveDiagnostics || next.warnings !== lastSettings.warnings;
     lastSettings = next;
     if (relevant) {
       previousBody = "";
-      if (!next.liveDiagnostics) clearProblems();
+      if (!next.liveDiagnostics || boardChanged) clearProblems();
       changed();
     }
   });

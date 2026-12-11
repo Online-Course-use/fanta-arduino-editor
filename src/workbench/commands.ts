@@ -7,7 +7,7 @@ export const menus = [
   ["menu.file", ["new", "open", "examples", "save", "download", "export", "settings"]],
   ["menu.edit", ["undo", "redo", "restore", "find", "replace", "comment"]],
   ["menu.sketch", ["verify", "upload", "export"]],
-  ["menu.tools", ["format", "board", "monitor", "plotter"]],
+  ["menu.tools", ["format", "selectBoard", "choosePort", "monitor", "plotter"]],
   ["menu.help", ["about"]],
 ] as const satisfies ReadonlyArray<readonly [MessageKey, readonly Command[]]>;
 
