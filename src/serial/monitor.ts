@@ -32,7 +32,7 @@ function serialError(error: unknown, port?: SerialPort, opening = false): Serial
 type Writer = WritableStreamDefaultWriter<Uint8Array>;
 
 async function readPort(
-  port: SerialPort, baudRate: number, signal: AbortSignal,
+  port: SerialPort, baudRate: number, signal: AbortSignal, assertDtr: boolean,
   running: (writer: Writer) => void, data: (text: string) => void,
 ) {
   try { await port.open({ baudRate, bufferSize: 4096 }); }
@@ -45,6 +45,8 @@ async function readPort(
     cancelled ??= Promise.allSettled([reader?.cancel(), writer?.abort()]);
   }
   try {
+    if (signal.aborted) return;
+    if (assertDtr) await port.setSignals({ dataTerminalReady: true, requestToSend: false });
     if (signal.aborted) return;
     if (!port.readable || !port.writable) throw new SerialError("serial.disconnected");
     reader = port.readable.getReader();
@@ -125,7 +127,8 @@ export function createMonitor(ports: PortManager): MonitorSession {
         let reservation: AbortSignal | undefined;
         const done = usePort(next, "monitor", (port, signal) => {
           reservation = signal;
-          return readPort(port, baud, AbortSignal.any([signal, stop.signal]), stream => {
+          const leonardo = ports.identify(port).boardId === "leonardo";
+          return readPort(port, baud, AbortSignal.any([signal, stop.signal]), leonardo, stream => {
             if (wanted && ticket === intent) {
               writer = stream;
               notify("running");
@@ -175,7 +178,12 @@ export function createMonitor(ports: PortManager): MonitorSession {
       if (wanted) { cancelIntent(); notify("stopped"); }
       return;
     }
-    if (!wanted || selected !== event.port) return;
+    if (!wanted) return;
+    if (state === "paused" && event.type === "monitor-resumed" && event.port === ports.current()) {
+      const ticket = intent;
+      return serialize(() => open(ticket, true)).catch(() => { /* open publishes the error */ });
+    }
+    if (selected !== event.port) return;
     switch (event.type) {
       case "disconnected":
         cancelIntent();
@@ -185,10 +193,6 @@ export function createMonitor(ports: PortManager): MonitorSession {
         writer = undefined;
         notify("paused");
         break;
-      case "monitor-resumed": {
-        const ticket = intent;
-        return serialize(() => open(ticket, true)).catch(() => { /* open publishes the error */ });
-      }
     }
   });
 

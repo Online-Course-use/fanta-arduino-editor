@@ -125,7 +125,8 @@ export function createCompileHandler({
       // validateSketch has checked each entry. Copy the protocol fields only.
       const files = (body.files as SketchFile[]).map(({ path, content }) => ({ path, content }));
       const metadata = files.find((file) => file.path === "sketch.yaml");
-      const libraries = metadata ? readAvailableLibraries(metadata.content, request.headers.get("Accept-Language")) : [];
+      const language = request.headers.get("Accept-Language");
+      const libraries = metadata ? readAvailableLibraries(metadata.content, language, board) : [];
       const input = {
         sketch: body.sketch,
         board,
@@ -134,7 +135,7 @@ export function createCompileHandler({
         libraries,
       };
 
-      const key = cache ? fingerprint(cache.image, input, body.boardOptions, files) : "";
+      const key = cache ? fingerprint(cache.image, input, body.boardOptions) : "";
       const result = await cachedCompile(cache?.store, key, async () => {
         let refund: (() => Promise<void>) | undefined;
         const retryAfterSeconds = await limit(sub, (release) => { refund = release; });
@@ -145,7 +146,7 @@ export function createCompileHandler({
           };
         }
         try {
-          return parseCompileOutput(input, await run(input, timing, deferCleanup));
+          return parseCompileOutput(input, await run(input, timing, deferCleanup), language);
         } catch (error) {
           if (error instanceof CompileProblem && error.code === "BUSY") {
             await refund?.().catch(() => {}); // Redis reservations also expire after one minute.

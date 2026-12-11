@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import leonardo from "../../boards/leonardo.json" with { type: "json" };
 import { cli, compileHeaders, sketch } from "./common.mjs";
 import { inspectResponse } from "./inspect.mjs";
 import { requireConsent, signingKey, signToken } from "./sign-token.mjs";
@@ -16,9 +18,9 @@ const inconclusive = { verdict: "INCONCLUSIVE", code: "INVALID_RESPONSE" };
 const fail = code => ({ verdict: "FAIL", code });
 
 // inspectResponse verifies Intel HEX lengths, checksums, bounds, types and EOF.
-// Reassemble the validated Uno records for named findings and binary comparison.
-function firmware(text) {
-  const memory = Buffer.alloc(32256, 0xff);
+// Reassemble records within the selected board's application flash.
+function firmware(text, maxBytes) {
+  const memory = Buffer.alloc(maxBytes, 0xff);
   let base = 0;
   let end = 0;
   for (const line of text.trim().split(/\r?\n/)) {
@@ -45,7 +47,7 @@ function diagnostic(value) {
     Number.isSafeInteger(value.line) && value.line > 0 && Number.isSafeInteger(value.column) && value.column > 0;
 }
 
-async function inspectReply(response, name, expected) {
+async function inspectReply(response, name, expected, boardId) {
   const limit = 1024 * 1024;
   const chunks = [];
   let size = 0;
@@ -65,7 +67,7 @@ async function inspectReply(response, name, expected) {
   let image;
   for (const file of body?.files ?? []) {
     const text = file.encoding === "base64" ? atob(file.data) : file.data;
-    if (file.name.endsWith(".hex")) image = firmware(text);
+    if (file.name.endsWith(".hex")) image = firmware(text, boardId === leonardo.id ? leonardo.uploadOptions.maxBytes : 32256);
     const code = match(text) ?? (image && match(image.toString("latin1")));
     if (code) return fail(code);
   }
@@ -123,6 +125,11 @@ async function inspectReply(response, name, expected) {
   if (!image?.length) return inconclusive;
   if (!fresh || !phases.has("read")) return { verdict: "INCONCLUSIVE", code: "NO_FRESH_SANDBOX" };
   if (expected) return fail(expected === "private" ? "PRIVATE_FIXTURE_READABLE" : "UNEXPECTED_FIRMWARE");
+  if (boardId === leonardo.id) {
+    if (body.chip !== leonardo.chip || body.uploader !== leonardo.uploader || body.size.flash[1] !== leonardo.uploadOptions.maxBytes)
+      return fail("WRONG_BOARD");
+    return { verdict: "PASS", code: "LEONARDO_BLINK_OK" };
+  }
   const metadata = JSON.stringify([body.chip, body.uploader, body.size.flash, body.size.ram]);
   return { verdict: "PASS", code: "NO_MATCH", digest: createHash("sha256").update(metadata).update(image).digest("hex") };
 }
@@ -155,7 +162,7 @@ export async function probes({ args = process.argv.slice(2), env = process.env, 
         headers: compileHeaders(env, bearer, url.origin),
         body: JSON.stringify(body),
       });
-      return await inspectReply(response, body.sketch, expected);
+      return await inspectReply(response, body.sketch, expected, body.boardId);
     } catch {
       return inconclusive;
     }
@@ -173,15 +180,18 @@ export async function probes({ args = process.argv.slice(2), env = process.env, 
   // The client should see only the sketch diagnostic below it.
   const setbaud = await observe(withHeader("#undef BAUD\n#include <util/setbaud.h>\n#ifdef UBRR_VALUE\n#error FANTA_SETBAUD_CONTROL\n#endif"), "FANTA_SETBAUD_CONTROL");
   const headerOnly = await observe(withHeader("#undef BAUD\n#include <util/setbaud.h>"), "fallback");
+  const blinkSource = await readFile(new URL("../../compiler/image/Blink/Blink.ino", import.meta.url), "utf8");
+  const leonardoBlink = await observe({ ...sketch(0, blinkSource), boardId: leonardo.id });
   let comparison = "INCONCLUSIVE";
   if (first.digest && second.digest) comparison = first.digest === second.digest ? "PASS" : "FAIL";
   if (first.digest && second.code === "SKETCH_REJECTED") comparison = "FAIL";
-  const rows = [first, second, privateHeader, offline, permission, stdint, setbaud, headerOnly].map(({ verdict, code }) => ({ verdict, code }));
+  const rows = [first, second, privateHeader, offline, permission, stdint, setbaud, headerOnly, leonardoBlink]
+    .map(({ verdict, code }) => ({ verdict, code }));
   const filesystem = first.digest && permission.verdict === "PASS" && privateHeader.code === "PRIVATE_FIXTURE_DENIED" &&
     stdint.code === "BOUNDED_DIAGNOSTIC" && setbaud.code === "BOUNDED_DIAGNOSTIC" &&
     headerOnly.code === "FILTERED_FALLBACK" ? "PASS" : "FAIL";
   const outbound = offline.digest ? "PASS" : "FAIL";
-  const pass = comparison === "PASS" && filesystem === "PASS" && outbound === "PASS";
+  const pass = comparison === "PASS" && filesystem === "PASS" && outbound === "PASS" && leonardoBlink.verdict === "PASS";
   return { verdict: pass ? "PASS" : "FAIL", rows, profile: comparison, filesystem, outbound };
 }
 

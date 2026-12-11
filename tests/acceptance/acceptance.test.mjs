@@ -4,7 +4,7 @@ import { decodeJwt, exportPKCS8, exportSPKI, generateKeyPair, jwtVerify } from "
 import { createCompileHandler } from "../../compiler/handler.js";
 import { input, output } from "../compiler/fixtures.js";
 import { signToken } from "../../tools/acceptance/sign-token.mjs";
-import { cli, createClient } from "../../tools/acceptance/common.mjs";
+import { cli, createClient, sketch } from "../../tools/acceptance/common.mjs";
 import { inspectResponse } from "../../tools/acceptance/inspect.mjs";
 import { timing } from "../../tools/acceptance/timing.mjs";
 import { concurrent } from "../../tools/acceptance/concurrent-30.mjs";
@@ -43,7 +43,7 @@ it.each([timing, concurrent, concurrentCache, cachePreflight, attacks])("require
 });
 
 it.each([
-  ["attacks", attacks, 30], ["probes", probes, 8],
+  ["attacks", attacks, 30], ["probes", probes, 9],
 ])("%s sends the automation credential only as a header and keeps it out of CLI output", async (_, run, count) => {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -188,6 +188,23 @@ it.each([false, true])("starts all 30 requests before the first response and san
     expect(result.rows[29].code).toBe("SENSITIVE_MATCH");
     expect(JSON.stringify(result) + report([result])).not.toContain(echoedToken);
   }
+});
+
+it("routes Leonardo to its FQBN, returns its chip and uploader, and rejects an unknown board before running", async () => {
+  const run = vi.fn(async () => output);
+  const handle = createCompileHandler({ env: { VITE_TOKEN_PUBLIC_KEY: pub }, run, limit: async () => null });
+  const url = options.env.ACCEPTANCE_COMPILE_URL;
+  const headers = { Authorization: "Bearer " + await signToken(keys.privateKey), Origin: new URL(url).origin,
+    "Content-Type": "application/json" };
+  const submit = boardId => handle(new Request(url, { method: "POST", headers, body: JSON.stringify({ ...sketch(0), boardId }) }));
+  const ok = await submit("leonardo");
+  expect(ok.status).toBe(200);
+  expect(await ok.json()).toMatchObject({ status: "success", chip: "atmega32u4", uploader: "avr109" });
+  expect(run.mock.calls[0][0].board.fqbn).toBe("arduino:avr:leonardo");
+  const unknown = await submit("not-a-board");
+  expect(unknown.status).toBe(400);
+  expect(await unknown.json()).toMatchObject({ code: "UNKNOWN_BOARD" });
+  expect(run).toHaveBeenCalledTimes(1);
 });
 
 it.each(["normal", "missing retry header", "wrong HTTP status"])("checks the API contract with an in-memory server: %s", async scenario => {

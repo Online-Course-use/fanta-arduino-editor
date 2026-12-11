@@ -8,3 +8,5 @@ Adafruit NeoPixel|1.15.6|Adafruit_NeoPixel.h
 LedControl|1.0.6|LedControl.h
 NewPing|1.9.7|NewPing.h
 IRremote|4.7.1|IRremote.hpp
+Keyboard|1.0.7|Keyboard.h
+Mouse|1.0.1|Mouse.h

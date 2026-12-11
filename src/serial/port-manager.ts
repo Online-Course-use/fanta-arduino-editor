@@ -1,5 +1,8 @@
 import type { BoardConfig } from "../../boards/index.js";
-import { isCh340, matchesBoard } from "./boards.js";
+import { isCh340, matchesBoard, matchesUsb } from "./boards.js";
+import { eventPort, transferViaBootloader, waitForPort, type BootloaderPrompt } from "./bootloader.js";
+import { uploadMessages } from "../upload/messages.js";
+import { UploadError } from "../upload/errors.js";
 import { PortAccess, SerialError, type ReleaseReason } from "./port-access.js";
 import type { Serial, SerialPort } from "./types.js";
 
@@ -19,6 +22,10 @@ export interface PortManager {
   identify(port: SerialPort): BoardGuess;
   rememberBoard(port: SerialPort, boardId: string): void;
   acquire(owner: "monitor" | "upload"): Promise<PortLease>;
+  withBootloader(lease: PortLease, board: BoardConfig, prompt: BootloaderPrompt,
+    transfer: (port: SerialPort, signal: AbortSignal) => Promise<void>,
+    recovery: { waiting(skip: () => void, uploadSucceeded: boolean): void; missing(uploadSucceeded: boolean): void },
+    signal?: AbortSignal): Promise<void>;
   releaseAll(): Promise<void>;
   subscribe(listener: (e: PortEvent) => void): () => void;
 }
@@ -34,6 +41,7 @@ export function createPortManager(serial: Serial | undefined, boards: readonly B
   const remembered = new WeakMap<SerialPort, string>();
   let current: SerialPort | null = null;
   let active: PortAccess | undefined;
+  let resetting: SerialPort | null = null;
   let resume: SerialPort | null = null;
   let pendingUploads = 0;
   let generation = 0;
@@ -48,9 +56,11 @@ export function createPortManager(serial: Serial | undefined, boards: readonly B
   function emit(type: PortEvent["type"], port?: SerialPort, owner?: string) {
     return [...listeners].map(listener => listener({ type, port, owner }));
   }
+  const isBootloader = (port: SerialPort) => boards.some(board => board.bootloaderUsb && matchesUsb(port, board.bootloaderUsb));
   function identify(port: SerialPort): BoardGuess {
     const official = boards.find(board => matchesBoard(port, board));
     if (official) return { boardId: official.id, certain: true };
+    if (isBootloader(port)) return { boardId: null, certain: false };
     let id = remembered.get(port);
     const key = usbKey(port);
     try { if (!id && key) id = localStorage.getItem(key) ?? undefined; } catch { /* session-only */ }
@@ -69,6 +79,10 @@ export function createPortManager(serial: Serial | undefined, boards: readonly B
     ++selection;
     resume = null;
     const port = current ?? undefined;
+    if (resetting && current === resetting) {
+      current.removeEventListener("disconnect", onDisconnect);
+      current = null;
+    }
     // No owner denotes the entire session, including a suspended monitor.
     emit("released", port);
     return serialize(() => releaseActive(reason));
@@ -78,6 +92,7 @@ export function createPortManager(serial: Serial | undefined, boards: readonly B
     const port = eventPort(event);
     if (!port) return;
     handledDisconnects.add(event);
+    if (port === resetting) return;
     if (port === current) {
       current.removeEventListener("disconnect", onDisconnect);
       current = null;
@@ -97,15 +112,14 @@ export function createPortManager(serial: Serial | undefined, boards: readonly B
     }
     return port;
   }
-  // Modern Web Serial dispatches a bubbling event on the port. Older
-  // implementations provide SerialConnectionEvent.port on navigator.serial.
-  function eventPort(event: Event): SerialPort | undefined {
-    const port = (event as Event & { port?: SerialPort }).port ?? event.target;
-    return port && "getInfo" in port ? port as SerialPort : undefined;
-  }
   serial?.addEventListener("connect", event => {
     const port = eventPort(event);
-    if (port) emit("connected", port);
+    if (!port) return;
+    emit("connected", port);
+    if (!active && !resetting && !pendingUploads && port.connected !== false) {
+      const guess = identify(port);
+      if (guess.certain && (!current || identify(current).boardId !== guess.boardId)) select(port);
+    }
   });
   serial?.addEventListener("disconnect", onDisconnect);
 
@@ -124,6 +138,7 @@ export function createPortManager(serial: Serial | undefined, boards: readonly B
         throw new SerialError(denied ? "serial.permissionDenied" : "serial.noPort");
       }
       if (selection !== ticket) throw new SerialError("serial.noPort");
+      if (isBootloader(port)) throw new Error(uploadMessages.programPort);
       if (port !== current && current) {
         const closing = releaseAll();
         const switching = selection;
@@ -144,7 +159,7 @@ export function createPortManager(serial: Serial | undefined, boards: readonly B
     },
     identify,
     rememberBoard(port, boardId) {
-      if (!boards.some(board => board.id === boardId)) return;
+      if (isBootloader(port) || !boards.some(board => board.id === boardId)) return;
       remembered.set(port, boardId);
       const key = usbKey(port);
       try { if (key) localStorage.setItem(key, boardId); } catch { /* session-only */ }
@@ -170,10 +185,10 @@ export function createPortManager(serial: Serial | undefined, boards: readonly B
             const restart = await serialize(async () => {
               if (active?.lease !== lease) return false;
               await releaseActive("released");
-              return owner === "upload" && resume === port && !pendingUploads;
+              return owner === "upload" && resume !== null && resume === current && !pendingUploads;
             });
-            if (restart && generation === ticket && current === port && !active && !pendingUploads) {
-              await Promise.all(emit("monitor-resumed", port, "monitor"));
+            if (restart && generation === ticket && current && current === resume && !active && !pendingUploads) {
+              await Promise.all(emit("monitor-resumed", current, "monitor"));
               if (!active && !pendingUploads) resume = null;
             }
           },
@@ -182,6 +197,81 @@ export function createPortManager(serial: Serial | undefined, boards: readonly B
         active = new PortAccess(lease);
         emit("lease", port, owner);
         return lease;
+      });
+    },
+    async withBootloader(lease, board, prompt, transfer, recovery, cancelled) {
+      const access = active;
+      if (!serial || !access || access.lease !== lease || lease.port !== current || lease.owner !== "upload") {
+        throw new UploadError("UPLOAD_INTERRUPTED");
+      }
+      const ticket = generation;
+      await access.run(async (app, reservation) => {
+        const signal = cancelled ? AbortSignal.any([reservation, cancelled]) : reservation;
+        signal.throwIfAborted();
+        const before = new Set((await serial.getPorts()).filter(port => port.connected !== false));
+        signal.throwIfAborted();
+        if (ticket !== generation || app !== current) throw new UploadError("UPLOAD_INTERRUPTED");
+        const { usbVendorId, usbProductId } = app.getInfo();
+        const isApplication = (port: SerialPort) => {
+          if (port === app) return true;
+          const info = port.getInfo();
+          return !before.has(port) && usbVendorId !== undefined && usbProductId !== undefined &&
+            info.usbVendorId === usbVendorId && info.usbProductId === usbProductId;
+        };
+        const stillSelected = () => ticket === generation && !reservation.aborted;
+        // The normal connect listener defers to the active lease. Carry a return
+        // event across cancellation even if it arrives before the caller releases it.
+        let handBackToConnect = false;
+        const returnedPorts = new Set<SerialPort>();
+        const acceptReturn = (port: SerialPort) => {
+          if (resume === app) resume = port;
+          select(port);
+        };
+        function soleReturn() {
+          const [port] = returnedPorts;
+          return returnedPorts.size === 1 && port.connected !== false ? port : null;
+        }
+        function trackReturn(event: Event) {
+          const port = eventPort(event);
+          if (!port || !stillSelected()) return;
+          if (event.type === "disconnect") returnedPorts.delete(port);
+          else if (port.connected !== false && isApplication(port)) returnedPorts.add(port);
+          if (handBackToConnect && !current) {
+            const candidate = soleReturn();
+            if (candidate) acceptReturn(candidate);
+          }
+        }
+        serial.addEventListener("connect", trackReturn, { signal: reservation });
+        serial.addEventListener("disconnect", trackReturn, { signal: reservation });
+        resetting = app;
+        let uploadSucceeded = false;
+        try {
+          await transferViaBootloader(serial, app, board, before, signal, prompt, transfer);
+          uploadSucceeded = true;
+        } finally {
+          try {
+            if (stillSelected()) {
+              const skip = new AbortController();
+              const waitSignal = AbortSignal.any([signal, skip.signal]);
+              if (!waitSignal.aborted) recovery.waiting(() => skip.abort(), uploadSucceeded);
+              let back = await waitForPort(serial, isApplication, waitSignal, uploadSucceeded ? 5_000 : 10_000);
+              if (stillSelected()) {
+                handBackToConnect = waitSignal.aborted;
+                if (handBackToConnect) back = soleReturn();
+                if (back) acceptReturn(back);
+                else {
+                  app.removeEventListener("disconnect", onDisconnect);
+                  current = resume = null;
+                  if (handBackToConnect) emit("released", app);
+                  else {
+                    emit("disconnected", app);
+                    recovery.missing(uploadSucceeded);
+                  }
+                }
+              }
+            }
+          } finally { resetting = null; }
+        }
       });
     },
     releaseAll: () => releaseAll(),

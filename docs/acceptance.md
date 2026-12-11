@@ -66,13 +66,13 @@ node tools/acceptance/inspect.mjs response.json
 
 ## 編譯回應與草稿設定對照
 
-`probes.mjs` 需要 `--i-understand-cost`、測試私鑰及明確設定的 `ACCEPTANCE_ORIGIN`。此變數只填部署的來源，例如 `https://compile.example.invalid`。腳本會向該來源的 `/api/compile` 送出八次請求，遇到重新導向即停止該次請求。
+`probes.mjs` 需要 `--i-understand-cost`、測試私鑰及明確設定的 `ACCEPTANCE_ORIGIN`。此變數只填部署的來源，例如 `https://compile.example.invalid`。L1 版向該來源的 `/api/compile` 送出九次請求，遇到重新導向即停止該次請求。
 
 ```powershell
 node tools/acceptance/probes.mjs --i-understand-cost
 ```
 
-前兩份草稿比對公開測試標頭與附加 profile 的韌體。第三份要求受保護標頭回報權限拒絕，第四份驗證同一工作階段的外連檢查，第五份讀取權限證明標頭。最後三份使用公開 AVR 系統標頭，分別核對草稿診斷，以及只有標頭出錯時的整份程式預設診斷。輸出只含判定與固定結果代號。[M5 安全檢查表](安全檢查.md)
+前兩份草稿比對公開測試標頭與附加 profile 的韌體。第三份要求受保護標頭回報權限拒絕，第四份驗證同一工作階段的外連檢查，第五份讀取權限證明標頭。第六到八份使用公開 AVR 系統標頭，核對草稿診斷及整份程式的預設診斷。第九份在 Leonardo 上全新編譯 Blink，確認 HEX、晶片 `atmega32u4`、上傳器 `avr109` 及 28672 位元組的程式容量，通過時回報 `LEONARDO_BLINK_OK`。未知板子仍由 attacks 第 11 列檢查 `UNKNOWN_BOARD`。[逐列檢查表](安全檢查.md)
 
 ## 產出報告
 

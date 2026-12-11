@@ -1,5 +1,6 @@
 import type { CompileDiagnostic, CompileResponse } from "../shared/compile-contract.js";
 import { CompileProblem } from "./problem.js";
+import { checkLibraryBoard } from "./library-policy.js";
 import { MAX_HEX_BYTES, type RunnerInput, type RunnerOutput } from "./runner.js";
 
 const MAX_LOG_BYTES = 256 * 1024;
@@ -145,9 +146,16 @@ function collectDiagnostics(entries: unknown[], input: RunnerInput, output: Runn
   return diagnostics;
 }
 
-export function parseCompileOutput(input: RunnerInput, output: RunnerOutput): CompileResponse {
+export function parseCompileOutput(input: RunnerInput, output: RunnerOutput, language: string | null = null): CompileResponse {
   const compiler = structuredOutput(output.stdout);
   const builder = record(compiler?.builder_result);
+  // The CLI resolves active #includes, including ones without a sketch.yaml pin.
+  if (Array.isArray(builder?.used_libraries)) {
+    for (const library of builder.used_libraries) {
+      const name = record(library)?.name;
+      if (typeof name === "string") checkLibraryBoard(name, input.board, language);
+    }
+  }
   const entries = Array.isArray(builder?.diagnostics) ? builder.diagnostics : [];
   const diagnostics = collectDiagnostics(entries, input, output, cachedSketchRoot(builder?.build_path, output));
 
@@ -177,7 +185,7 @@ export function parseCompileOutput(input: RunnerInput, output: RunnerOutput): Co
 
   return {
     status: "success", cached: false,
-    uploader: input.board.uploader, chip: "atmega328p",
+    uploader: input.board.uploader, chip: input.board.chip,
     files: [{ name: input.sketch + ".ino.hex", address: null, encoding: "utf8", data: hex }],
     size: {
       flash: size(builder?.executable_sections_size, "text", "flash"),

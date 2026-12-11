@@ -1,4 +1,7 @@
+import { uploadMessages } from "./messages.js";
+
 const messages = {
+  BOOTLOADER_TIMEOUT: uploadMessages.bootTimeout,
   BOARD_NOT_FOUND: "找不到板子。請檢查 USB 線是否能傳輸資料，以及是否已安裝驅動程式。使用 CH340 的板子請檢查 CH340 驅動程式。",
   PORT_IN_USE: "序列埠被佔用，請關閉桌面版 Arduino IDE 或其他使用序列埠的分頁。",
   CHIP_MISMATCH: "偵測到的晶片與所選板子不符。",

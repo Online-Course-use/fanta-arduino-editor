@@ -1,3 +1,4 @@
+import { listBoards, profileForBoard } from "../../boards/index.js";
 import { uno } from "../boards/package.js";
 import { t } from "../i18n/index.js";
 import { findLibrary, type Library } from "../libraries/index.js";
@@ -10,7 +11,7 @@ const unquote = (s: string) => s.replace(/^(['"])(.*)\1$/, "$2");
 
 // Locate just the block mappings we edit. Keep the original text of all other
 // fields, including comments, block scalar contents, and unrelated profiles.
-export function readProfile(source: string, selected?: string) {
+export function readProfile(source: string, selected?: string, board = uno) {
   if (new TextEncoder().encode(source).length > 16 * 1024) invalid();
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   const lines = source.split(/\r?\n/);
@@ -48,9 +49,19 @@ export function readProfile(source: string, selected?: string) {
   }
   const groups = children(profiles);
   const defaultName = unquote(root.find(f => f.key === "default_profile")?.value ?? "");
-  const profile = groups.find(f => f.key === selected) ?? groups.find(f => f.key === defaultName)
-    ?? groups.find(f => f.key === "uno") ?? groups[0];
-  const profileName = profile?.key ?? "uno";
+  const boardName = board.fqbn.split(":")[2];
+  const named = profileForBoard(groups.map(group => group.key), board);
+  const compatible = groups.filter(group => {
+    const target = children(group).find(f => f.key === "fqbn");
+    const fqbn = target && unquote(target.value).split(":").slice(0, 3).join(":");
+    const model = listBoards().find(b => profileForBoard([group.key], b))
+      ?? listBoards().find(b => b.fqbn === fqbn);
+    // Before board selection, Uno projects could use custom profiles for any FQBN.
+    return model ? model.id === board.id : !fqbn || board.id === uno.id;
+  });
+  const profile = groups.find(f => f.key === selected) ?? groups.find(f => f.key === named) ?? compatible.find(f => f.key === defaultName)
+    ?? compatible.find(f => f.key === boardName) ?? compatible[0];
+  const profileName = profile?.key ?? boardName;
   const settings = children(profile);
   const list = settings.find(f => f.key === "libraries");
   const legacy = root.find(f => f.key === "libraries");
@@ -99,12 +110,14 @@ export function readProfile(source: string, selected?: string) {
     }
     add(library);
     if (!pending.length) return source;
-    // The server unions all profiles and caps the total number of declarations.
+    // The size limit applies to the document. Only legacy profiles share version pins.
     const all = [...old.pins, ...groups.flatMap(g => entries(children(g).find(f => f.key === "libraries")).pins)];
     if (all.length + pending.length > 20) invalid();
-    for (const lib of pending) {
-      if (all.some(pin => pin.name.toLowerCase() === lib.name.toLowerCase() && pin.version !== lib.version))
-        throw new Error(t("library.conflict", { name: lib.name }));
+    if (!named && profile) {
+      for (const lib of pending) {
+        if (all.some(pin => pin.name.toLowerCase() === lib.name.toLowerCase() && pin.version !== lib.version))
+          throw new Error(t("library.conflict", { name: lib.name }));
+      }
     }
 
     const block: string[] = [];
@@ -119,14 +132,16 @@ export function readProfile(source: string, selected?: string) {
       if (!profile) {
         if (profiles) expand(output, profiles);
         else block.push("profiles:");
-        block.push("  uno:", "    fqbn: " + uno.fqbn);
+        if (groups.some(g => g.key === profileName)) invalid();
+        const indent = groups[0]?.indent ?? 2;
+        block.push(" ".repeat(indent) + profileName + ":", " ".repeat(indent + 2) + "fqbn: " + board.fqbn);
         at = profiles ? profiles.line + 1 : lines.findIndex(line => line.trim() && !line.trimStart().startsWith("#"));
         if (at < 0) at = lines.length - (lines.at(-1) === "" ? 1 : 0);
       } else {
         expand(output, profile);
         at = profile.line + 1;
       }
-      const indent = settings[0]?.indent ?? (profile?.indent ?? 2) + 2;
+      const indent = settings[0]?.indent ?? (profile?.indent ?? groups[0]?.indent ?? 2) + 2;
       block.push(" ".repeat(indent) + "libraries:");
       itemIndent = indent + 2;
     }
@@ -148,13 +163,14 @@ export function readProfile(source: string, selected?: string) {
     }
     return output.filter((_, i) => !indices.has(i)).join(eol);
   }
-  return { pins, local: [...current.local, ...old.local], profiles: groups.map(g => g.key), profileName, insert, remove };
+  const editableProfiles = named ? [named] : compatible.map(group => group.key);
+  return { pins, local: [...current.local, ...old.local], profiles: groups.map(g => g.key), editableProfiles, profileName, insert, remove };
 }
 
-export function editLibrary(files: SketchFile[], main: string, lib: Library, install: boolean, include: boolean, profile?: string): SketchFile[] {
+export function editLibrary(files: SketchFile[], main: string, lib: Library, install: boolean, include: boolean, profile?: string, board = uno): SketchFile[] {
   if (lib.builtin) return files;
   const yaml = files.find(f => f.path === "sketch.yaml");
-  const project = readProfile(yaml?.content ?? "", profile);
+  const project = readProfile(yaml?.content ?? "", profile, board);
   const content = install ? project.insert(lib) : project.remove(lib.name);
   const next = files.map(f => {
     if (f === yaml) return { ...f, content };

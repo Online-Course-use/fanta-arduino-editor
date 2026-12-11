@@ -83,9 +83,17 @@ for header in FantaPrivateFixture FantaOfflineFixture; do
   grep -Fq "$header.h: $reason" "$scratch/negative.log"
 done
 
-arduino-cli compile --fqbn arduino:avr:uno --warnings default \
-  --output-dir "$scratch/out/Blink" /usr/local/share/arduino-avr/Blink
-test -s "$scratch/out/Blink/Blink.ino.hex"
+for board in uno leonardo; do
+  out="$scratch/out/$board/Blink"
+  if ! arduino-cli compile --fqbn "arduino:avr:$board" --warnings default --verbose \
+    --output-dir "$out" /usr/local/share/arduino-avr/Blink > "$scratch/$board-blink.log" 2>&1; then
+    cat "$scratch/$board-blink.log" >&2
+    exit 1
+  fi
+  test -s "$out/Blink.ino.hex"
+  printf '%s Blink: ' "$board"
+  grep -F 'Using precompiled core:' "$scratch/$board-blink.log"
+done
 
 example() {
   case "$1" in
@@ -158,10 +166,65 @@ void setup() { IrReceiver.begin(2, false); }
 void loop() { if (IrReceiver.decode()) IrReceiver.resume(); }
 INO
       ;;
+    Keyboard.h)
+      cat <<'INO'
+void setup() { Keyboard.begin(); }
+void loop() {}
+INO
+      ;;
+    Mouse.h)
+      cat <<'INO'
+void setup() { Mouse.begin(); }
+void loop() {}
+INO
+      ;;
+    Wire.h)           printf '%s\n' 'void setup() { Wire.begin(); }' 'void loop() {}' ;;
+    SPI.h)            printf '%s\n' 'void setup() { SPI.begin(); }' 'void loop() {}' ;;
+    EEPROM.h)         printf '%s\n' 'void setup() { (void)EEPROM.read(0); }' 'void loop() {}' ;;
+    SoftwareSerial.h) printf '%s\n' 'SoftwareSerial port(8, 9);' 'void setup() { port.begin(9600); }' 'void loop() {}' ;;
     *) printf 'No smoke sketch for %s\n' "$1" >&2; exit 1 ;;
   esac
 }
 
+compile_library() {
+  library=$1
+  version=$2
+  header=$3
+  sketch="$(basename "$header" | cut -d. -f1)"
+  src="$scratch/src/$sketch"
+  mkdir -p "$src"
+  {
+    printf '#include <%s>\n' "$header"
+    example "$header"
+  } > "$src/$sketch.ino"
+
+  for board in uno leonardo; do
+    case "$board:$header" in
+      uno:Keyboard.h|uno:Mouse.h) expect_rejection=true ;;
+      *) expect_rejection=false ;;
+    esac
+    out="$scratch/out/$board/$sketch"
+    log="$scratch/$board-$sketch.log"
+    printf 'Compiling %s %s on %s\n' "$library" "$version" "$board"
+    if arduino-cli compile --fqbn "arduino:avr:$board" --warnings default \
+      --output-dir "$out" "$src" > "$log" 2>&1; then
+      if [ "$expect_rejection" = true ]; then
+        printf '%s: %s unexpectedly compiled\n' "$board" "$library" >> "$failures"
+      elif [ ! -s "$out/$sketch.ino.hex" ]; then
+        printf '%s: %s missing HEX\n' "$board" "$library" >> "$failures"
+      fi
+    elif [ "$expect_rejection" = true ] &&
+      grep -Eq "error:.*$library.*(not declared|does not name a type)" "$log"; then
+      printf '%s: %s rejected as expected\n' "$board" "$library"
+    else
+      cat "$log" >&2
+      printf '%s: %s compile failed\n' "$board" "$library" >> "$failures"
+    fi
+  done
+}
+
+failures="$scratch/library-failures"
+touch "$failures"
 while IFS='|' read -r library version header; do
   if ! awk -v name="$library" -v wanted="$version" '
     FNR == 1 { has_name = has_version = 0 }
@@ -174,17 +237,14 @@ while IFS='|' read -r library version header; do
     printf 'Version mismatch for %s, expected %s\n' "$library" "$version" >&2
     exit 1
   fi
-
-  sketch="$(basename "$header" | cut -d. -f1)"
-  src="$scratch/src/$sketch"
-  mkdir -p "$src"
-  {
-    printf '#include <%s>\n' "$header"
-    example "$header"
-  } > "$src/$sketch.ino"
-
-  printf 'Compiling %s %s\n' "$library" "$version"
-  arduino-cli compile --fqbn arduino:avr:uno --warnings default \
-    --output-dir "$scratch/out/$sketch" "$src"
-  test -s "$scratch/out/$sketch/$sketch.ino.hex"
+  compile_library "$library" "$version" "$header"
 done < /usr/local/share/arduino-avr/libraries.txt
+for builtin in Wire SPI EEPROM SoftwareSerial; do
+  compile_library "$builtin" "AVR core $ARDUINO_AVR_VERSION" "$builtin.h"
+done
+
+if [ -s "$failures" ]; then
+  printf 'Library smoke failures by board:\n' >&2
+  cat "$failures" >&2
+  exit 1
+fi

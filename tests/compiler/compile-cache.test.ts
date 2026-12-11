@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { getBoard } from "../../boards/index.js";
 import { cachedCompile, fingerprint, redisCompileCache, type CompileCache } from "../../compiler/compile-cache.js";
 import { parseCompileOutput } from "../../compiler/parse-output.js";
 import { compileRedis } from "../../compiler/redis.js";
@@ -13,23 +14,25 @@ if (compileError.status !== "error" || compileError.code !== "COMPILE_ERROR") th
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("hashes every build input deterministically, including file names and sketch metadata", () => {
-  const files = [...input.files, { path: "sketch.yaml", content: "profiles: {}" }];
-  const build = { ...input, libraries: [{ name: "Servo", version: "1.0.0" }] };
+  const files = [...input.files, { path: "other.h", content: "#define PIN 1" }];
+  const build = { ...input, files, libraries: [{ name: "Servo", version: "1.0.0" }] };
   const options = { cpu: "a", speed: "b" };
-  const hash = fingerprint("image:1", build, options, files);
+  const hash = fingerprint("image:1", build, options);
   expect(hash).toMatch(/^[a-f0-9]{64}$/);
-  expect(fingerprint("image:1", build, { speed: "b", cpu: "a" }, [...files].reverse())).toBe(hash);
+  expect(fingerprint("image:1", { ...build, files: [...files].reverse() }, { speed: "b", cpu: "a" })).toBe(hash);
   const changed = [
-    fingerprint("image:2", build, options, files),
-    fingerprint("image:1", { ...build, board: { ...build.board, id: "different" } }, options, files),
-    fingerprint("image:1", build, { ...options, speed: "c" }, files),
-    fingerprint("image:1", { ...build, warnings: "all" }, options, files),
-    fingerprint("image:1", { ...build, libraries: [{ name: "Servo", version: "1.0.1" }] }, options, files),
-    fingerprint("image:1", build, options, [files[0], { ...files[1], content: "" }]),
-    fingerprint("image:1", build, options, [files[0], { ...files[1], path: "notes.txt" }]),
+    fingerprint("image:2", build, options),
+    fingerprint("image:1", { ...build, board: { ...build.board, id: "different" } }, options),
+    fingerprint("image:1", { ...build, board: getBoard("leonardo")! }, options),
+    fingerprint("image:1", { ...build, board: { ...build.board, fqbn: "arduino:avr:leonardo" } }, options),
+    fingerprint("image:1", build, { ...options, speed: "c" }),
+    fingerprint("image:1", { ...build, warnings: "all" }, options),
+    fingerprint("image:1", { ...build, libraries: [{ name: "Servo", version: "1.0.1" }] }, options),
+    fingerprint("image:1", { ...build, files: [files[0], { ...files[1], content: "" }] }, options),
+    fingerprint("image:1", { ...build, files: [files[0], { ...files[1], path: "notes.txt" }] }, options),
   ];
   vi.mocked(compileArgs).mockReturnValueOnce(["compile", "--changed"]);
-  changed.push(fingerprint("image:1", build, options, files));
+  changed.push(fingerprint("image:1", build, options));
   expect(changed).not.toContain(hash);
 });
 

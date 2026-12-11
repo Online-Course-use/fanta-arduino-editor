@@ -43,6 +43,33 @@ function setup() {
 }
 
 describe("compile endpoint", () => {
+  it("shares a cache hit across edits to an inactive profile and misses for changed active pins", async () => {
+    const results = new Map<string, NonNullable<Parameters<CompileCache["finish"]>[2]>>();
+    const run = vi.fn().mockResolvedValue(output);
+    const handle = createCompileHandler({ env: { VITE_TOKEN_PUBLIC_KEY: pem }, limit: async () => null, run,
+      cache: { image: "fixture", store: { async claim(key) { return results.get(key) ?? "owner"; }, async renew() {},
+        async finish(key, _id, result) { if (result) results.set(key, result); } } } });
+    const submit = (active: string, other: string) => handle(request(JSON.stringify({ ...validBody,
+      files: [...input.files, { path: "sketch.yaml", content:
+        `profiles:\n  uno:\n    libraries:\n      - ${active}\n  leonardo:\n    libraries:\n      - ${other}` }] })));
+    expect((await submit("Servo (1.3.0)", "Keyboard (1.0.7)")).headers.get("X-Compile-Cache")).toBe("miss");
+    expect((await submit("Servo (1.3.0)", "Mouse (1.0.1)")).headers.get("X-Compile-Cache")).toBe("hit");
+    expect((await submit("Stepper (1.1.3)", "Mouse (1.0.1)")).headers.get("X-Compile-Cache")).toBe("miss");
+    expect(run.mock.calls.map(([job]) => job.libraries.map((lib: { name: string }) => lib.name))).toEqual([["Servo"], ["Stepper"]]);
+  });
+
+  it.each(["Keyboard", "Mouse"])("explains an unpinned %s include on Uno without exposing CLI paths", async name => {
+    const { handle, run } = setup();
+    const stdout = JSON.parse(output.stdout);
+    stdout.builder_result.used_libraries = [{ name, install_dir: "/private/toolchain" }];
+    run.mockResolvedValue({ ...output, stdout: JSON.stringify(stdout) });
+    const reply = await handle(request(JSON.stringify({ ...validBody,
+      files: [{ path: "Blink.ino", content: `#include <${name}.h>\nvoid setup() {}\nvoid loop() {}` }] })));
+    expect(reply.status).toBe(400);
+    expect(await reply.json()).toMatchObject({ code: "LIBRARY_NOT_AVAILABLE",
+      message: `${name} 只支援 Leonardo，請在工具 → 開發板改選 Leonardo。`, log: "", errors: [] });
+  });
+
   it.each(["success", "owner failure", "compile error"])("coalesces 30 students across handlers on %s", async scenario => {
     const failFirst = scenario === "owner failure";
     const callers = new Set<string>();

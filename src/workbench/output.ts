@@ -1,6 +1,6 @@
 import type { CompileSuccess } from "../../shared/compile-contract.js";
-import { t } from "../i18n/index.js";
-import { accessible, button, element } from "./dom.js";
+import { t, type MessageKey } from "../i18n/index.js";
+import { accessible, button, element, label } from "./dom.js";
 import type { SerialPanel } from "./monitor.js";
 
 export function createOutput() {
@@ -62,7 +62,11 @@ export function createOutput() {
       plotterTab.hidden = monitorTab.hidden = false;
       show("output");
     },
-    setCancel(action: (() => void) | null) { cancel = action; cancelButton.hidden = !action; },
+    setCancel(action: (() => void) | null, labelKey: MessageKey = "compile.cancel") {
+      cancel = action;
+      label(cancelButton, labelKey);
+      cancelButton.hidden = !action;
+    },
     append(text: string, kind: "info" | "error" | "warning" = "info", onSelect?: () => void) {
       const row = onSelect ? element("button") : element("div");
       row.className = "log-" + kind;

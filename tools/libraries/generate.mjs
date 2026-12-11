@@ -14,6 +14,7 @@ const root = new URL("../../", import.meta.url);
 const target = new URL("src/libraries/catalog.json", root);
 const previous = existsSync(target) ? JSON.parse(readFileSync(target, "utf8")) : [];
 const translations = new Map(previous.map(lib => [lib.name, lib.description["zh-TW"]]));
+const boardRestrictions = new Map(previous.filter(lib => lib.boards).map(lib => [lib.name, lib.boards]));
 for (const arg of values.zh) {
   const split = arg.indexOf("=");
   if (split < 1) throw Error("Expected --zh 'Library name=繁中說明'");
@@ -31,7 +32,8 @@ const catalog = manifest.trimEnd().split(/\r?\n/).map(row => {
   const zh = translations.get(name);
   if (!zh) throw Error("Supply --zh '" + name + "=繁中說明'");
   return { name, version, header, description: { en: release.sentence.trim(), "zh-TW": zh },
-    dependencies: (release.dependencies ?? []).map(dep => dep.name) };
+    dependencies: (release.dependencies ?? []).map(dep => dep.name),
+    ...(boardRestrictions.has(name) ? { boards: boardRestrictions.get(name) } : {}) };
 });
 const names = new Set(catalog.map(lib => lib.name));
 if (names.size !== catalog.length) throw Error("Duplicate entry in libraries.txt");

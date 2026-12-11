@@ -19,10 +19,11 @@ it("matches exact IDE chords, supports Command on macOS and leaves plain typing 
 
 it("keeps read-only board operations available and protects mutations in both menu and store", () => {
   expect(menus.map(m => m[0])).toEqual(["menu.file", "menu.edit", "menu.sketch", "menu.tools", "menu.help"]);
-  for (const command of ["verify", "upload", "monitor", "download"] as const) expect(enabled(command, true, false)).toBe(true);
+  for (const command of ["verify", "upload", "monitor", "download", "selectBoard"] as const) expect(enabled(command, true, false)).toBe(true);
   for (const command of ["new", "open", "examples", "undo", "replace", "comment"] as const) expect(enabled(command, true, true)).toBe(false);
   expect(enabled("plotter", true, false)).toBe(true);
   expect(menus.find(([name]) => name === "menu.tools")?.[1]).toContain("format");
+  expect(menus.find(([name]) => name === "menu.tools")?.[1]).toContain("selectBoard");
   expect(enabled("format", false, false)).toBe(true);
   expect(enabled("format", true, false)).toBe(false);
   const store = createPreviewStore();

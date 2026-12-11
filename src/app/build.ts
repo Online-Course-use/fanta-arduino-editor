@@ -7,13 +7,15 @@ import type { PortManager } from "../serial/port-manager.js";
 import type { SerialPort } from "../serial/types.js";
 import type { SketchStore } from "../sketch/types.js";
 import type { downloadBlob } from "../sketch/download.js";
-import type { Uploader } from "../upload/index.js";
+import type { UploadContext, Uploader } from "../upload/index.js";
+import { uploadMessages } from "../upload/messages.js";
+import { promptBootloader } from "../workbench/picker.js";
 import type { createWorkbench } from "../workbench/index.js";
 
 type Bench = ReturnType<typeof createWorkbench>;
 interface BuildServices {
   store: SketchStore;
-  board: BoardConfig;
+  board(): BoardConfig;
   warnings(): CompileWarnings;
   canCompile(): boolean;
   compile: typeof compile;
@@ -22,8 +24,8 @@ interface BuildServices {
     output: Pick<Bench["output"], "show" | "clear" | "append" | "setSizes" | "setCancel">;
   };
   ensurePort(signal: AbortSignal): Promise<SerialPort | null>;
-  ports: Pick<PortManager, "acquire" | "current">;
-  uploader: Uploader;
+  ports: Pick<PortManager, "acquire" | "current" | "withBootloader">;
+  getUploader(board: BoardConfig): Uploader;
   download: typeof downloadBlob;
 }
 
@@ -38,10 +40,11 @@ function untilCancelled<T>(result: Promise<T>, signal: AbortSignal): Promise<T> 
 }
 
 export function createBuildActions(services: BuildServices) {
-  const { ui, store, board, ports } = services;
+  const { ui, store, ports } = services;
   const { output } = ui;
   let active: AbortController | undefined;
-  let cache: { revision: number; warnings: CompileWarnings; result: CompileSuccess } | undefined;
+  let cache: { revision: number; warnings: CompileWarnings; boardId: string; result: CompileSuccess } | undefined;
+  let choosingPort = false;
   let writing = false;
 
   function diagnostics(result: CompileResponse) {
@@ -60,29 +63,40 @@ export function createBuildActions(services: BuildServices) {
   async function run(action: "verify" | "upload" | "export") {
     if (active) return;
     const job = new AbortController();
+    const cancelJob = () => job.abort();
     active = job;
     const revision = store.revision();
     const warnings = services.warnings();
     const sketch = store.get();
+    let board = services.board();
+    function reusable() {
+      return action !== "verify" && cache?.revision === revision && cache.warnings === warnings && cache.boardId === board.id
+        ? cache.result : undefined;
+    }
     function check() {
       job.signal.throwIfAborted();
-      if (store.revision() !== revision || services.warnings() !== warnings) throw new Error(t("compile.changed"));
+      if (store.revision() !== revision || services.warnings() !== warnings || services.board().id !== board.id) {
+        throw new Error(t("compile.changed"));
+      }
     }
     ui.setBusy(true);
     output.show("output");
     output.clear();
     try {
-      let result = action !== "verify" && cache?.revision === revision && cache.warnings === warnings
-        ? cache.result : undefined;
-      if (!result && !services.canCompile()) throw new Error(t("compile.platform"));
+      if (!reusable() && !services.canCompile()) throw new Error(t("compile.platform"));
       // ensurePort invokes Web Serial's picker in this click, before compilation or token requests.
-      const port = action === "upload" ? await services.ensurePort(job.signal) : null;
+      choosingPort = action === "upload";
+      const port = choosingPort ? await services.ensurePort(job.signal) : null;
+      choosingPort = false;
+      board = services.board(); // Identification in the picker can change the selected board.
       check();
       if (action === "upload" && !port) return;
+      let result = reusable();
       if (!result) {
+        if (!services.canCompile()) throw new Error(t("compile.platform"));
         for (const file of sketch.files) ui.setMarkers(file.path, []);
         output.append(t("compile.running", { name: sketch.name }));
-        output.setCancel(() => job.abort());
+        output.setCancel(cancelJob, action === "upload" ? "upload.cancel" : "compile.cancel");
         const response = await untilCancelled(services.compile({
           sketch: sketch.name, files: sketch.files, boardId: board.id, boardOptions: {}, warnings,
         }, { getToken: services.getToken, signal: job.signal,
@@ -96,8 +110,12 @@ export function createBuildActions(services: BuildServices) {
             response.message || t("compile.failed"), "error");
           return;
         }
+        if (response.uploader !== board.uploader || response.chip !== board.chip) {
+          cache = undefined;
+          throw new Error(uploadMessages.artifactMismatch);
+        }
         result = response;
-        cache = { revision, warnings, result };
+        cache = { revision, warnings, boardId: board.id, result };
         output.append(t("compile.passed"));
       }
       output.setSizes(result.size);
@@ -111,6 +129,7 @@ export function createBuildActions(services: BuildServices) {
         return;
       }
       if (!port || ports.current() !== port) throw new Error(t("serial.changed"));
+      output.setCancel(cancelJob, "upload.cancel");
       const lease = await ports.acquire("upload");
       try {
         check();
@@ -118,22 +137,30 @@ export function createBuildActions(services: BuildServices) {
         output.append(t("upload.start"));
         writing = true;
         let last = "";
-        await services.uploader.upload(lease, board, [hex], (done, total, phase) => {
+        const uploadContext: UploadContext = { ports, promptBootloader, signal: job.signal,
+          setCancelWait: skip => output.setCancel(skip, "upload.skipWait"),
+          warn(message) { if (!job.signal.aborted) output.append(message, "warning"); } };
+        await services.getUploader(board).upload(lease, board, [hex], (done, total, phase) => {
           const progress = t(`upload.${phase}`, { percent: Math.round(100 * done / total) });
           if (progress !== last && !job.signal.aborted) output.append(progress);
           last = progress;
-        });
-        if (!job.signal.aborted) output.append(t("upload.done"));
-      } finally { await lease.release(); }
+        }, uploadContext);
+        job.signal.throwIfAborted();
+        output.append(t("upload.done"));
+      } finally {
+        output.setCancel(null);
+        await lease.release();
+      }
     } catch (error) {
       if (job.signal.aborted) {
-        if (job.signal.reason?.name === "AbortError") output.append(t("compile.cancelled"));
+        if (job.signal.reason?.name === "AbortError") output.append(t(action === "upload" ? "upload.cancelled" : "compile.cancelled"));
         else if (job.signal.reason instanceof Error) output.append(job.signal.reason.message, "warning");
       } else {
         const key = error instanceof Error && "code" in error ? "upload." + error.code : null;
         ui.report(isMessageKey(key) ? new Error(t(key)) : error);
       }
     } finally {
+      choosingPort = false;
       writing = false;
       active = undefined;
       output.setCancel(null);
@@ -143,6 +170,9 @@ export function createBuildActions(services: BuildServices) {
   return {
     verify: () => run("verify"), upload: () => run("upload"), export: () => run("export"),
     cancel() { active?.abort("context changed"); },
-    changed() { cache = undefined; if (active && !writing) active.abort(new Error(t("compile.changed"))); },
+    changed() {
+      cache = undefined;
+      if (active && !writing && !choosingPort) active.abort(new Error(t("compile.changed")));
+    },
   };
 }

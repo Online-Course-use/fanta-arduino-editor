@@ -3,6 +3,7 @@
   "name": "Arduino Uno R3",
   "platform": "arduino:avr",
   "fqbn": "arduino:avr:uno",
+  "chip": "atmega328p",
   "image": "arduino-avr",
   "uploader": "stk500v1",
   "uploadOptions": {
