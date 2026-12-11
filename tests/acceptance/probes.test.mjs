@@ -54,7 +54,7 @@ it("classifies the image fixtures and the public AVR header diagnostics separate
   const fetcher = server(success(), success("blink", "base64"), denial, success(), permission, stdint, setbaud, fallback);
   const result = await probes({ args, env, fetcher });
   expect(result).toMatchObject({ verdict: "PASS", profile: "PASS", filesystem: "PASS", outbound: "PASS" });
-  expect(result.rows.map(r => r.code)).toEqual(["NO_MATCH", "NO_MATCH", "PRIVATE_FIXTURE_DENIED", "NO_MATCH", "NO_MATCH",
+  expect(result.rows.map(r => r.code)).toEqual(["NO_MATCH", "NO_MATCH", "PRIVATE_FIXTURE_DENIED", "NO_MATCH", "PERMISSION_VERIFIED",
     "BOUNDED_DIAGNOSTIC", "BOUNDED_DIAGNOSTIC", "FILTERED_FALLBACK"]);
   expect(fetcher).toHaveBeenCalledTimes(8);
   for (const [target, init] of fetcher.mock.calls) {
@@ -126,6 +126,15 @@ it("requires an independent fresh sandbox result for outbound", async () => {
 it("requires successful compilation of the permission proof", async () => {
   const result = await probes({ args, env, fetcher: server(success(), success(), denial, success(), denial, stdint, setbaud, fallback) });
   expect(result).toMatchObject({ filesystem: "FAIL", outbound: "PASS" });
+  expect(result.rows[4]).toEqual({ verdict: "FAIL", code: "PERMISSION_PROOF_UNAVAILABLE" });
+});
+
+it("reports BUSY on both filesystem probes when the service refuses to compile", async () => {
+  const busy = Response.json({ status: "error", code: "BUSY", message: "服務忙碌", errors: [], log: "" }, { status: 503 });
+  const result = await probes({ args, env, fetcher: server(success(), success(), busy.clone(), success(), busy, stdint, setbaud, fallback) });
+  expect(result.rows[2]).toEqual({ verdict: "FAIL", code: "BUSY" });
+  expect(result.rows[4]).toEqual({ verdict: "FAIL", code: "BUSY" });
+  expect(result.filesystem).toBe("FAIL");
 });
 
 it.each([

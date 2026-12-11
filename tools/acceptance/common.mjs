@@ -7,11 +7,20 @@ export const apiCodes = new Set(["COMPILE_ERROR", "INVALID_SKETCH", "UNKNOWN_BOA
   "TOKEN_EXPIRED", "INVALID_TOKEN", "FORBIDDEN_ORIGIN", "METHOD_NOT_ALLOWED", "TOO_LARGE",
   "RATE_LIMITED", "INTERNAL_ERROR", "BUSY", "TIMEOUT"]);
 
-export function sketch(index) {
+export function sketch(index, source = `void setup() {}\nvoid loop() { delay(${index + 1}); }\n`) {
   const name = "Blink";
-  const content = `// ${randomUUID()}\nvoid setup() {}\nvoid loop() { delay(${index + 1}); }\n`;
+  const content = `// ${randomUUID()}\n${source}`;
   return { boardId: "uno-r3", boardOptions: {}, warnings: "default", sketch: name,
     files: [{ path: name + ".ino", content }] };
+}
+
+export function compileHeaders(env, bearer, origin) {
+  const headers = { "Content-Type": "application/json" };
+  if (bearer) headers.Authorization = "Bearer " + bearer;
+  if (origin !== null) headers.Origin = origin;
+  const bypass = env.VERCEL_AUTOMATION_BYPASS_SECRET?.trim();
+  if (bypass) headers["x-vercel-protection-bypass"] = bypass;
+  return headers;
 }
 
 export async function createClient({
@@ -28,9 +37,7 @@ export async function createClient({
   function token(sub, overrides) { return signToken(key, sub, overrides); }
 
   async function send(body, bearer, origin = url.origin) {
-    const headers = { "Content-Type": "application/json" };
-    if (bearer) headers.Authorization = "Bearer " + bearer;
-    if (origin !== null) headers.Origin = origin;
+    const headers = compileHeaders(env, bearer, origin);
     const payload = typeof body === "string" ? body : JSON.stringify(body);
     let status = 0;
     let code = "REQUEST_FAILED";

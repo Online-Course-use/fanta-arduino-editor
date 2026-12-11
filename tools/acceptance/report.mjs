@@ -32,8 +32,11 @@ export function report(results) {
       `首次 ${seconds(metrics.first)} 秒。後續 20 次 p50 ${seconds(metrics.p50)} 秒、p95 ${seconds(metrics.p95)} 秒、最大值 ${seconds(metrics.max)} 秒。`, "");
     lines.push("| 項目 | 秒數 | HTTP | 結果碼 | 判定 |", "|---|---:|---:|---|---|");
     const apiChecks = rows.length - 11;
+    const concurrentQuota = matches[0].quotaMode === "concurrent" && !legacyAttacks;
     for (const r of rows) {
-      const label = id !== "attacks" ? r.index : r.index <= apiChecks ? checks[r.index - 1] : "限流第 " + (r.index - apiChecks) + " 次";
+      const quotaIndex = r.index - apiChecks;
+      const quotaLabel = concurrentQuota ? "限流批次結果 " + quotaIndex : "限流第 " + quotaIndex + " 次";
+      const label = id !== "attacks" ? r.index : r.index <= apiChecks ? checks[r.index - 1] : quotaLabel;
       lines.push(`| ${label} | ${seconds(r.ms)} | ${r.status} | ${r.code} | ${r.pass ? "PASS" : "FAIL"} |`);
     }
     lines.push("");

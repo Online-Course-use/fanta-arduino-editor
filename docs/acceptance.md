@@ -42,7 +42,7 @@ node tools/acceptance/concurrent-30.mjs --i-understand-cost | Set-Content -Encod
 node tools/acceptance/attacks.mjs --i-understand-cost | Set-Content -Encoding utf8 attacks.json
 ```
 
-M5 版共 30 個請求。前 19 個驗證權杖、來源、請求大小、JSON、板子、檔名與 YAML 政策。最後 11 個使用同一個新 sub 依序送出。前十個應成功，第十一個應回 HTTP 429，且 `retryAfterSeconds` 必須為正整數並與 `Retry-After` 相等。若前十次耗時跨過限流視窗，請用逐筆耗時解讀該次結果。
+M5 版共 30 個請求。前 19 個驗證權杖、來源、請求大小、JSON、板子、檔名與 YAML 政策。最後 11 個使用同一個新 sub 與不同草稿並行送出，讓慢速編譯不會延遲下一次送件。恰好十份須回 200 OK、一份須回 429 RATE_LIMITED，且 `retryAfterSeconds` 必須為正整數並與 `Retry-After` 相等。批次內的限流回應排在表末，實際送達順序由服務端決定。
 
 工具檢查回應欄位，也會解碼 base64 及 Intel HEX 資料記錄，依記憶體位址比對常見的帳號檔、OIDC、JWT 與 Upstash 標記。可在本機對已取得的編譯回應 JSON 做相同檢查，只輸出分類。
 

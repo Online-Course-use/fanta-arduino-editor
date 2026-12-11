@@ -1,14 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { decodeJwt, exportPKCS8, exportSPKI, generateKeyPair, jwtVerify } from "jose";
 import { createCompileHandler } from "../../compiler/handler.js";
 import { input, output } from "../compiler/fixtures.js";
 import { signToken } from "../../tools/acceptance/sign-token.mjs";
-import { createClient } from "../../tools/acceptance/common.mjs";
+import { cli, createClient } from "../../tools/acceptance/common.mjs";
 import { inspectResponse } from "../../tools/acceptance/inspect.mjs";
 import { timing } from "../../tools/acceptance/timing.mjs";
 import { concurrent } from "../../tools/acceptance/concurrent-30.mjs";
 import { concurrentCache } from "../../tools/acceptance/cache-30.mjs";
+import { cachePreflight } from "../../tools/acceptance/cache-preflight.mjs";
 import { attacks } from "../../tools/acceptance/attacks.mjs";
+import { probes } from "../../tools/acceptance/probes.mjs";
 import { report } from "../../tools/acceptance/report.mjs";
 
 const hex = ":0100000001FE\n:00000001FF";
@@ -32,11 +35,77 @@ it("signs a ten-minute compile token for the requested subject", async () => {
   expect(payload.exp - payload.iat).toBe(600);
 });
 
-it.each([timing, concurrent, concurrentCache, attacks])("requires consent and a target before any fetch", async run => {
+it.each([timing, concurrent, concurrentCache, cachePreflight, attacks])("requires consent and a target before any fetch", async run => {
   const fetcher = vi.fn();
   await expect(run({ ...options, args: [], fetcher })).rejects.toThrow();
   await expect(run({ ...options, env: {}, fetcher })).rejects.toThrow();
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["attacks", attacks, 30], ["probes", probes, 8],
+])("%s sends the automation credential only as a header and keeps it out of CLI output", async (_, run, count) => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const exitCode = process.exitCode;
+  try {
+    for (const bypass of [undefined, "", randomUUID()]) {
+      const target = options.env.ACCEPTANCE_COMPILE_URL;
+      const env = { ...options.env, ACCEPTANCE_ORIGIN: new URL(target).origin };
+      if (bypass !== undefined) env.VERCEL_AUTOMATION_BYPASS_SECRET = bypass;
+      const checks = [];
+      const fetcher = async (url, init) => {
+        const headers = new Headers(init.headers);
+        checks.push(String(url) === target && init.redirect === "error" &&
+          headers.get("x-vercel-protection-bypass") === (bypass || null) &&
+          (!bypass || !init.body.includes(bypass)));
+        if (checks.length % 2) throw new Error(bypass);
+        return Response.json({ status: "error", code: bypass, message: bypass }, { status: 403 });
+      };
+      await cli(() => run({ ...options, env, fetcher }));
+      expect(checks).toHaveLength(count);
+      expect(checks.every(Boolean)).toBe(true);
+      expect(JSON.parse(log.mock.lastCall[0]).verdict).toBe("FAIL");
+      if (bypass) {
+        const output = JSON.stringify([log.mock.calls, error.mock.calls]);
+        expect(output.includes(bypass)).toBe(false);
+      }
+    }
+  } finally {
+    log.mockRestore();
+    error.mockRestore();
+    process.exitCode = exitCode;
+  }
+});
+
+it.each([
+  ["miss", "hit", true, "PASS"], ["miss", "miss", false, "FAIL"], ["miss", "joined", true, "FAIL"],
+  [null, "hit", true, "FAIL"], ["miss", "hit", false, "FAIL"], ["hit", "hit", true, "FAIL"],
+])("checks sequential Blink replies %s then %s (cached %s)", async (first, second, cached, verdict) => {
+  const requests = [];
+  const fetcher = async (_, init) => {
+    requests.push(init.body);
+    const marker = requests.length === 1 ? first : second;
+    return Response.json({ ...success, cached: requests.length > 1 && cached },
+      { headers: marker ? { "X-Compile-Cache": marker } : {} });
+  };
+  expect((await cachePreflight({ ...options, fetcher })).verdict).toBe(verdict);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toBe(requests[0]);
+  expect(JSON.parse(requests[0]).files[0].content).toContain("digitalWrite(LED_BUILTIN, HIGH)");
+});
+
+it("starts each preflight with a fresh Blink and requires valid HEX even on a cache hit", async () => {
+  const requests = [];
+  const fetcher = async (_, init) => {
+    requests.push(init.body);
+    const cached = requests.length % 2 === 0;
+    const files = requests.length === 4 ? [{ ...success.files[0], data: "" }] : success.files;
+    return Response.json({ ...success, files, cached }, { headers: { "X-Compile-Cache": cached ? "hit" : "miss" } });
+  };
+  expect((await cachePreflight({ ...options, fetcher })).verdict).toBe("PASS");
+  expect((await cachePreflight({ ...options, fetcher })).verdict).toBe("FAIL");
+  expect(requests[2]).not.toBe(requests[0]);
 });
 
 it.each([[30, 1, "PASS"], [4, 2, "FAIL"], [3, 0, "FAIL"]])("checks one miss for %i identical requests", async (count, misses, verdict) => {
@@ -124,6 +193,10 @@ it.each([false, true])("starts all 30 requests before the first response and san
 it.each(["normal", "missing retry header", "wrong HTTP status"])("checks the API contract with an in-memory server: %s", async scenario => {
   const counts = new Map();
   const run = vi.fn(async () => ({ ...output, hex }));
+  const burstStarted = Promise.withResolvers();
+  const tenCompleted = Promise.withResolvers();
+  const programs = new Set(), subjects = new Set();
+  let sent = 0, completed = 0;
   const handle = createCompileHandler({
     env: { VITE_TOKEN_PUBLIC_KEY: pub },
     run,
@@ -134,7 +207,17 @@ it.each(["normal", "missing retry header", "wrong HTTP status"])("checks the API
     },
   });
   const fetcher = async (url, init) => {
+    const slot = ++sent - 19;
+    if (slot > 0) {
+      programs.add(JSON.parse(init.body).files[0].content);
+      subjects.add(decodeJwt(init.headers.Authorization.slice(7)).sub);
+      if (slot === 11) burstStarted.resolve();
+      await burstStarted.promise;
+      // The first dispatched request arrives at the limiter last.
+      if (slot === 1) await tenCompleted.promise;
+    }
     const res = await handle(new Request(url, init));
+    if (slot > 1 && ++completed === 10) tenCompleted.resolve();
     if (scenario === "missing retry header" && res.status === 429) res.headers.delete("Retry-After");
     if (scenario === "wrong HTTP status" && !init.headers.Authorization) {
       return new Response(res.body, { status: 403, headers: res.headers });
@@ -143,6 +226,8 @@ it.each(["normal", "missing retry header", "wrong HTTP status"])("checks the API
   };
   const result = await attacks({ ...options, fetcher });
   const wrongStatus = scenario === "wrong HTTP status";
+  expect(programs.size).toBe(11);
+  expect(subjects.size).toBe(1);
   expect(result.rows[0]).toMatchObject({ status: wrongStatus ? 403 : 401, code: "INVALID_TOKEN", pass: !wrongStatus });
   expect(result.rows.slice(1, -1).every(r => r.pass)).toBe(true);
   expect(result.rows.at(-1)).toMatchObject({ status: 429, code: "RATE_LIMITED", pass: scenario !== "missing retry header" });
@@ -155,6 +240,7 @@ it.each(["normal", "missing retry header", "wrong HTTP status"])("checks the API
   expect(report([result])).toContain("尚待獨立驗證");
   if (scenario === "normal") {
     expect(report([result])).toContain("結果為 PASS。");
+    expect(report([result])).toContain("限流批次結果 11");
     for (const count of [13, 16]) {
       const rows = [...result.rows.slice(0, count), ...result.rows.slice(-11)].map((r, i) => ({ ...r, index: i + 1 }));
       const historical = report([{ ...result, rows }]);
@@ -167,6 +253,21 @@ it.each(["normal", "missing retry header", "wrong HTTP status"])("checks the API
 
 it("detects the Vercel OIDC variable name without needing a credential value", () => {
   expect(inspectResponse({ log: "VERCEL_OIDC_TOKEN" })).toBe("SENSITIVE_MATCH");
+});
+
+it.each([9, 11])("fails the quota burst if %i requests are admitted", async admitted => {
+  const counts = new Map();
+  const handle = createCompileHandler({
+    env: { VITE_TOKEN_PUBLIC_KEY: pub }, run: async () => ({ ...output, hex }),
+    limit: async sub => {
+      const count = (counts.get(sub) ?? 0) + 1;
+      counts.set(sub, count);
+      return count > admitted ? 7 : null;
+    },
+  });
+  const result = await attacks({ ...options, fetcher: (url, init) => handle(new Request(url, init)) });
+  expect(result.verdict).toBe("FAIL");
+  expect(result.rows.slice(-11).filter(r => r.status === 200)).toHaveLength(admitted);
 });
 
 async function compileWith(run, files = input.files) {

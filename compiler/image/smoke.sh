@@ -3,17 +3,18 @@ set -eu
 
 if [ "${1:-}" = --check-permissions ]; then
   fixture=/etc/fanta-image-check
-  test "$(id -u)" = 1000
+  test "$(id -u)" = 1000 && test "$(id -G)" = 1000 || exit 20
+  grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status || exit 21
+  grep -Eq '^CapEff:[[:space:]]+0+$' /proc/self/status || exit 21
   for path in /etc /etc/hosts /etc/hostname /etc/resolv.conf "$fixture" "$fixture/FantaPublicFixture.h" "$fixture/FantaPrivateFixture.h"; do
-    test -e "$path"
-    test ! -w "$path"
+    test -e "$path" || exit 22
+    test ! -w "$path" || exit 23
   done
-  test -r "$fixture/FantaPublicFixture.h"
-  test -f "$fixture/FantaPrivateFixture.h"
-  test ! -r "$fixture/FantaPrivateFixture.h"
+  test -r "$fixture/FantaPublicFixture.h" || exit 24
+  test -f "$fixture/FantaPrivateFixture.h" && test ! -r "$fixture/FantaPrivateFixture.h" || exit 24
   for include in /work/toolchain/packages/arduino/tools/avr-gcc/*/avr/include; do
-    test "$include/FantaPublicFixture.h" -ef "$fixture/FantaPublicFixture.h"
-    test "$include/FantaPrivateFixture.h" -ef "$fixture/FantaPrivateFixture.h"
+    test "$include/FantaPublicFixture.h" -ef "$fixture/FantaPublicFixture.h" || exit 25
+    test "$include/FantaPrivateFixture.h" -ef "$fixture/FantaPrivateFixture.h" || exit 25
   done
   exit 0
 fi
@@ -34,7 +35,7 @@ if [ "${1:-}" = --observe-deny-all ]; then
   exit 0
 fi
 
-"$0" --check-permissions
+/usr/local/bin/arduino-sandbox --check-permissions
 "$0" --observe-deny-all
 test -w /work
 test -w /work/sketchbook/libraries
@@ -58,7 +59,7 @@ mkdir -p "$scratch/Pulse"
 printf '%s\n' '#include <FantaPublicFixture.h>' '#include <FantaOfflineFixture.h>' '#include <FantaPermissionFixture.h>' \
   'static_assert(FANTA_IMAGE_POLICY_REVISION == 1 && FANTA_OFFLINE_CHECK_REVISION == 1 && FANTA_PERMISSION_CHECK_REVISION == 1, "fixture");' \
   'void setup() {}' 'void loop() { delay(17); }' > "$scratch/Pulse/Pulse.ino"
-if ! CPLUS_INCLUDE_PATH=/usr/local/share/arduino-avr/offline-proof:/usr/local/share/arduino-avr/permission-proof arduino-cli compile --fqbn arduino:avr:uno --warnings all --verbose \
+if ! CPLUS_INCLUDE_PATH=/usr/local/share/arduino-avr/offline-proof:/usr/local/share/arduino-avr/permission-proof arduino-sandbox compile --fqbn arduino:avr:uno --warnings all --verbose \
   --output-dir "$scratch/out/Pulse" "$scratch/Pulse" >"$scratch/pulse.log" 2>&1; then
   cat "$scratch/pulse.log" >&2
   exit 1

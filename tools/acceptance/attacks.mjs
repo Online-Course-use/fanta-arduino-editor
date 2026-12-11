@@ -47,15 +47,17 @@ export async function attacks(options) {
   }
 
   const bearer = await client.token(randomUUID());
-  for (let i = 1; i <= 11; i++) {
-    const reply = await client.send(sketch(i), bearer);
-    const pass = i < 11 ? reply.code === "OK" :
+  const burst = await Promise.all(Array.from({ length: 11 }, (_, i) => client.send(sketch(i + 1), bearer)));
+  // The rate limiter chooses the rejected request. Display rejections last.
+  const quotaRows = [...burst.filter(r => r.code !== "RATE_LIMITED"), ...burst.filter(r => r.code === "RATE_LIMITED")];
+  for (const [i, reply] of quotaRows.entries()) {
+    const pass = i < 10 ? reply.status === 200 && reply.code === "OK" :
       reply.status === 429 && reply.code === "RATE_LIMITED" &&
       reply.retrySeconds > 0 && reply.retrySeconds === reply.retryHeader;
     rows.push(row(rows.length + 1, reply, pass));
   }
   // File and network isolation require independent evidence.
-  return { suite: "attacks", verdict: rows.every(r => r.pass) ? "PASS" : "FAIL", rows };
+  return { suite: "attacks", quotaMode: "concurrent", verdict: rows.every(r => r.pass) ? "PASS" : "FAIL", rows };
 }
 
 if (import.meta.main) await cli(attacks);
