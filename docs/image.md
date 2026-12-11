@@ -13,7 +13,7 @@
 
 **切換門檻。** 編輯器 Vercel 專案使用 Pro，未連接 GitHub，由 CLI 部署。先記下正在服務的部署代號與映像，再於 Preview 設定候選 `SANDBOX_IMAGE`，核對編譯公鑰與 Sandbox runner 設定。在受保護的固定 Preview 部署驗證 probes 第 3、5 列與一般 Blink 新編譯。1.0.2 的 Preview 已通過 probes 8/8 並產生 Blink HEX。本次 Redis 的 Secret 無法複製至 Preview，快取與限流改在 Production 驗收。[環境設定與驗收步驟](安全檢查.md)
 
-Preview 通過後，先將 Production 的 `SANDBOX_IMAGE` 設為相同的完整映像參照，再用 CLI 部署同一提交，讓 runner 與映像一起生效。核對 Ready 狀態、正式網域所指的部署代號、提交與映像。若曾暫停 **Auto-assign Custom Production Domains**，在核對後恢復。1.0.2 的 Production 已通過快取 `miss` → `hit`、probes 8/8 與 attacks 30/30。[正式驗收結果](安全檢查.md)
+Preview 通過後，先將 Production 的 `SANDBOX_IMAGE` 設為相同的完整映像參照，再在乾淨的 checkout（`git status` 沒有變更，HEAD 為驗過的提交）用 CLI 部署同一提交，讓 runner 與映像一起生效。核對 Ready 狀態、正式網域所指的部署代號、提交與映像。若曾暫停 **Auto-assign Custom Production Domains**，在核對後恢復。1.0.2 的 Production 已通過快取 `miss` → `hit`、probes 8/8 與 attacks 30/30。[正式驗收結果](安全檢查.md)
 
 **全站 BUSY 的回退。** 若一般 Blink 持續回 503 BUSY，且 Runtime Logs 出現身分、掛載或啟動失敗原因碼，暫停自動指派並在營隊平台以 `ARDUINO_ENABLED=false` 重新部署暫停公告。於編輯器 Pro 專案選 **Instant Rollback**，核對並選取 1.0.1 部署 `5teo0iytg`，讓舊 runner 與該次部署的映像設定一併恢復。核對正式網域、提交及映像，並在下次建置前核對 Production 的 `SANDBOX_IMAGE`。1.0.1 已知可讀受保護標頭，待安全配對重新驗收並核對 Production 後，才恢復自動指派並開放教室。[原因碼與檢查表](安全檢查.md) · [Vercel Instant Rollback](https://vercel.com/docs/instant-rollback)
 
