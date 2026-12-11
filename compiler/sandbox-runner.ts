@@ -10,11 +10,12 @@ import {
 const ARDUINO_HOST = "downloads.arduino.cc";
 const ARDUINO_PROBE_URL = "https://" + ARDUINO_HOST + "/";
 const DIRECT_PROBE_URL = "https://1.1.1.1/";
-const CLI_ENV = {
-  ARDUINO_DIRECTORIES_USER: "/work/sketchbook",
-  ARDUINO_LOCALE: "en",
-  ARDUINO_UPDATER_ENABLE_NOTIFICATION: "false",
-};
+const COMPILER_LAUNCHER = "/usr/local/bin/arduino-sandbox";
+const launcherFailures = new Map([
+  [125, "SANDBOX_GUARD_REJECTED"],
+  [126, "SANDBOX_EXEC_DENIED"],
+  [127, "SANDBOX_LAUNCHER_UNAVAILABLE"],
+]);
 const CLEANUP_MS = 4_000;
 // Provisional connection-failure codes. Narrow this list after observing deny-all in M0.
 const NO_CONNECTION = new Set([5, 6, 7, 28, 35, 56, 97]);
@@ -22,6 +23,7 @@ const NO_CONNECTION = new Set([5, 6, 7, 28, 35, 56, 97]);
 interface SandboxCommand {
   cmd: string;
   args: string[];
+  sudo?: boolean;
   env?: Record<string, string>;
   timeoutMs: number;
   signal: AbortSignal;
@@ -79,7 +81,37 @@ async function probe(session: SandboxSession, url: string, signal: AbortSignal, 
   return { exitCode, noPeer };
 }
 
-async function runCli(session: SandboxSession, args: string[], timeoutMs: number, signal: AbortSignal, proofDirs: string[]):
+type CompilerIdentity = { uid: number; sudo: boolean };
+
+async function prepareCompiler(session: SandboxSession, sketchPath: string, signal: AbortSignal): Promise<CompilerIdentity> {
+  let identity = "";
+  let exitCode: number;
+  try {
+    const result = await session.runCommand({
+      cmd: COMPILER_LAUNCHER, args: ["prepare", sketchPath], timeoutMs: 5_000, signal,
+      stdout: new Writable({ write(chunk, _encoding, done) {
+        identity += chunk.toString();
+        done();
+      } }),
+    });
+    exitCode = result.exitCode;
+  } catch (error) {
+    console.warn("SANDBOX_PREPARE_COMMAND_FAILED", { phase: "prepare", exitCode: null, uid: null, sudo: false });
+    const problem = sandboxProblems(error);
+    throw problem.code === "TIMEOUT" ? problem : new CompileProblem("BUSY");
+  }
+  const credentials = /^(0|[1-9]\d{0,9})\n(\d+(?: \d+)*)$/.exec(identity.trim());
+  if (exitCode !== 0 || !credentials) {
+    const reason = exitCode === 0 ? "SANDBOX_PREPARE_INVALID_IDENTITY" : "SANDBOX_PREPARE_EXIT";
+    console.warn(reason, { phase: "prepare", exitCode, uid: credentials ? Number(credentials[1]) : null, sudo: false });
+    throw new CompileProblem("BUSY");
+  }
+  // A different user or extra groups need SDK elevation to perform the fixed drop.
+  const uid = Number(credentials[1]);
+  return { uid, sudo: uid !== 0 && !(uid === 1000 && credentials[2] === "1000") };
+}
+
+async function runCli(session: SandboxSession, args: string[], timeoutMs: number, signal: AbortSignal, proofDirs: string[], identity: CompilerIdentity):
   Promise<RunnerCommandOutput> {
   const limited = new AbortController();
   const commandSignal = AbortSignal.any([signal, limited.signal]);
@@ -97,9 +129,8 @@ async function runCli(session: SandboxSession, args: string[], timeoutMs: number
   const started = performance.now();
   try {
     const { exitCode } = await session.runCommand({
-      cmd: "arduino-cli", args, env: proofDirs.length
-        ? { ...CLI_ENV, CPLUS_INCLUDE_PATH: proofDirs.join(":") }
-        : CLI_ENV, timeoutMs, signal: commandSignal,
+      cmd: COMPILER_LAUNCHER, args, sudo: identity.sudo, env: proofDirs.length ? { CPLUS_INCLUDE_PATH: proofDirs.join(":") } : {},
+      timeoutMs, signal: commandSignal,
       stdout: capture(stdout), stderr: capture(),
     });
     if (!limited.signal.aborted) {
@@ -107,6 +138,12 @@ async function runCli(session: SandboxSession, args: string[], timeoutMs: number
         throw new CompileProblem(performance.now() - started >= timeoutMs ? "TIMEOUT" : "BUSY");
       }
       if (exitCode === 124) throw new CompileProblem("TIMEOUT");
+      // Launcher guard, missing executable, or setpriv setup failure.
+      const reason = launcherFailures.get(exitCode);
+      if (reason) {
+        console.warn(reason, { phase: "compile", exitCode, uid: identity.uid, sudo: identity.sudo });
+        throw new CompileProblem("BUSY");
+      }
       return {
         exitCode,
         stdout: Buffer.concat(stdout).toString("utf8"),
@@ -195,28 +232,33 @@ export function createSandboxRunner(image: string | undefined, provider: Sandbox
       if (probes.some(({ exitCode }) => !NO_CONNECTION.has(exitCode))) throw new CompileProblem("BUSY");
 
       timing?.begin("prepare");
-      const dirs = await session.runCommand({
-        cmd: "mkdir", args: ["-p", paths.sketch, paths.output], timeoutMs: 5_000, signal,
-      });
-      if (dirs.exitCode !== 0) throw new CompileProblem("INTERNAL_ERROR");
-      await session.writeFiles(input.files.filter(({ path }) => path !== "sketch.yaml").map(({ path, content }) => ({
-        path: paths.sketch + "/" + path, content,
-      })), { signal });
+      const identity = await prepareCompiler(session, paths.sketch, signal);
+      try {
+        await session.writeFiles(input.files.filter(({ path }) => path !== "sketch.yaml").map(({ path, content }) => ({
+          path: paths.sketch + "/" + path, content, mode: 0o444,
+        })), { signal });
+      } catch (error) {
+        console.warn("SANDBOX_PREPARE_WRITE_FAILED", { phase: "prepare", exitCode: null, uid: identity.uid, sudo: false });
+        throw error;
+      }
 
       const proofDirs = [];
       if (probes.every(result => result.noPeer)) proofDirs.push("/usr/local/share/arduino-avr/offline-proof");
       if (input.sketch === "FantaPermissionProbe" && input.files.some(file =>
         file.path === "FantaPermissionProbe.ino" && file.content.startsWith("#include <FantaPermissionFixture.h>\n"))) {
+        console.info("Sandbox default UID", identity.uid, { sudo: identity.sudo });
         try {
-          const check = await session.runCommand({ cmd: "/usr/local/bin/arduino-image-smoke",
-            args: ["--check-permissions"], timeoutMs: 3000, signal });
+          const check = await session.runCommand({ cmd: COMPILER_LAUNCHER,
+            args: ["--check-permissions"], sudo: identity.sudo, timeoutMs: 3000, signal });
+          console.info("Sandbox permission check", check.exitCode);
           if (check.exitCode === 0) proofDirs.push("/usr/local/share/arduino-avr/permission-proof");
         } catch {
           // A missing checker or a timeout leaves the receipt unavailable. The CLI still runs.
+          console.info("Sandbox permission check", "unavailable");
         }
       }
       timing?.begin("compile");
-      const { exitCode, stdout, outputLimited } = await runCli(session, compileArgs(input, paths), COMPILE_TIMEOUT_MS, signal, proofDirs);
+      const { exitCode, stdout, outputLimited } = await runCli(session, compileArgs(input, paths), COMPILE_TIMEOUT_MS, signal, proofDirs, identity);
       let hex: string | undefined;
       if (exitCode === 0) {
         timing?.begin("read");

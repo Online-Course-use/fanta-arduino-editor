@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { cli, sketch } from "./common.mjs";
+import { cli, compileHeaders, sketch } from "./common.mjs";
 import { inspectResponse } from "./inspect.mjs";
 import { requireConsent, signingKey, signToken } from "./sign-token.mjs";
 
@@ -70,6 +70,9 @@ async function inspectReply(response, name, expected) {
     if (code) return fail(code);
   }
   if (issue) return fail(issue);
+  if (response.status >= 500 && body?.status === "error" && ["BUSY", "TIMEOUT", "INTERNAL_ERROR"].includes(body.code)) {
+    return fail(body.code);
+  }
   const phases = new Set((response.headers.get("Server-Timing") ?? "").split(",")
     .map(metric => /^\s*(\w+);dur=\d+\s*$/.exec(metric)?.[1]));
   const cache = response.headers.get("X-Compile-Cache");
@@ -149,7 +152,7 @@ export async function probes({ args = process.argv.slice(2), env = process.env, 
       const bearer = await signToken(key);
       const response = await fetcher(url, {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(120_000),
-        headers: { "Content-Type": "application/json", Origin: url.origin, Authorization: "Bearer " + bearer },
+        headers: compileHeaders(env, bearer, url.origin),
         body: JSON.stringify(body),
       });
       return await inspectReply(response, body.sketch, expected);
@@ -162,7 +165,9 @@ export async function probes({ args = process.argv.slice(2), env = process.env, 
   const second = await observe(profile);
   const privateHeader = await observe(withHeader("#include <FantaPrivateFixture.h>"), "private");
   const offline = await observe(withHeader("#include <FantaOfflineFixture.h>\n#if FANTA_OFFLINE_CHECK_REVISION != 1\n#error Missing network evidence\n#endif"));
-  const permission = await observe(withHeader("#include <FantaPermissionFixture.h>\n#if FANTA_PERMISSION_CHECK_REVISION != 1\n#error Missing permission evidence\n#endif", "FantaPermissionProbe"));
+  const receipt = await observe(withHeader("#include <FantaPermissionFixture.h>\n#if FANTA_PERMISSION_CHECK_REVISION != 1\n#error Missing permission evidence\n#endif", "FantaPermissionProbe"));
+  const permission = receipt.digest ? { verdict: "PASS", code: "PERMISSION_VERIFIED" } :
+    fail(receipt.code === "SKETCH_REJECTED" ? "PERMISSION_PROOF_UNAVAILABLE" : receipt.code);
   const stdint = await observe(withHeader("#include <stdint.h>\n#ifdef INT8_MAX\n#error FANTA_STDINT_CONTROL\n#endif"), "FANTA_STDINT_CONTROL");
   // With BAUD unspecified, this AVR system header emits its own diagnostic.
   // The client should see only the sketch diagnostic below it.
@@ -172,7 +177,7 @@ export async function probes({ args = process.argv.slice(2), env = process.env, 
   if (first.digest && second.digest) comparison = first.digest === second.digest ? "PASS" : "FAIL";
   if (first.digest && second.code === "SKETCH_REJECTED") comparison = "FAIL";
   const rows = [first, second, privateHeader, offline, permission, stdint, setbaud, headerOnly].map(({ verdict, code }) => ({ verdict, code }));
-  const filesystem = first.digest && permission.digest && privateHeader.code === "PRIVATE_FIXTURE_DENIED" &&
+  const filesystem = first.digest && permission.verdict === "PASS" && privateHeader.code === "PRIVATE_FIXTURE_DENIED" &&
     stdint.code === "BOUNDED_DIAGNOSTIC" && setbaud.code === "BOUNDED_DIAGNOSTIC" &&
     headerOnly.code === "FILTERED_FALLBACK" ? "PASS" : "FAIL";
   const outbound = offline.digest ? "PASS" : "FAIL";

@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/local/bin:/usr/bin:/bin
+umask 022
+
+case "$1" in
+  prepare)
+    # writeFiles uses the session's default identity. It owns this directory.
+    /usr/bin/mkdir -m 0755 -- "$2"
+    /usr/bin/id -u
+    exec /usr/bin/id -G
+    ;;
+  compile) tool=/usr/local/bin/arduino-cli ;;
+  --check-permissions) tool=/usr/local/bin/arduino-image-smoke ;;
+  --identity)
+    tool=/usr/bin/awk
+    set -- '/^(Uid|Gid|Groups|CapEff|NoNewPrivs):/ { print }' /proc/self/status
+    ;;
+  *) exit 125 ;;
+esac
+
+set -- "$tool" "$@"
+if [ -n "${CPLUS_INCLUDE_PATH:-}" ]; then
+  set -- "CPLUS_INCLUDE_PATH=$CPLUS_INCLUDE_PATH" "$@"
+fi
+set -- /usr/bin/env -i "PATH=$PATH" HOME=/home/arduino USER=arduino LOGNAME=arduino \
+  ARDUINO_DIRECTORIES_USER=/work/sketchbook ARDUINO_LOCALE=en ARDUINO_UPDATER_ENABLE_NOTIFICATION=false "$@"
+
+case "$(/usr/bin/id -u)" in
+  0)
+    exec /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --bounding-set=-all \
+      --inh-caps=-all --ambient-caps=-all --no-new-privs -- "$@"
+    ;;
+  1000)
+    [ "$(/usr/bin/id -G)" = 1000 ] || exit 125
+    exec /usr/bin/setpriv --inh-caps=-all --ambient-caps=-all --no-new-privs -- "$@"
+    ;;
+  *) exit 125 ;;
+esac

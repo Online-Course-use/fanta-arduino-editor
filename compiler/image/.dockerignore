@@ -1,6 +1,7 @@
 **
 !Dockerfile
 !arduino-cli
+!arduino-sandbox
 !arduino-cli.yaml
 !libraries.txt
 !smoke.sh

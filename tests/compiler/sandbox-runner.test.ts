@@ -15,7 +15,9 @@ type Invocation = Parameters<Session["runCommand"]>[0];
 
 afterEach(() => vi.restoreAllMocks());
 
-function fakeSession(probeExitCodes: number[], stalePolicy = false, summaries: string[] = []) {
+const launcher = "/usr/local/bin/arduino-sandbox";
+
+function fakeSession(probeExitCodes: number[], stalePolicy = false, summaries: string[] = [], uid = "1000", groups = "1000") {
   const order: string[] = [];
   const probeResults = [...probeExitCodes];
   let policy: NetworkPolicy | undefined = stalePolicy ? "allow-all" : undefined;
@@ -25,7 +27,8 @@ function fakeSession(probeExitCodes: number[], stalePolicy = false, summaries: s
       order.push(args.at(-1)?.includes("arduino") ? "curl:arduino" : "curl:ip");
       return { exitCode: probeResults.shift() ?? 127 };
     }
-    order.push(cmd === "arduino-cli" ? args[0] : cmd);
+    order.push(cmd === launcher ? args[0] : cmd);
+    if (cmd === launcher && args[0] === "prepare") stdout?.write(uid + "\n" + groups + "\n");
     if (args[0] === "compile") stdout?.write(output.stdout);
     return { exitCode: 0 };
   });
@@ -62,7 +65,7 @@ it.each([
 ])("exposes the offline fixture only when both existing connections report no peer: $codes / $summaries", async test => {
   const { provider, session } = fakeSession(test.codes, false, [...test.summaries]);
   await createSandboxRunner("fixture-image", provider)(input);
-  const env = session.runCommand.mock.calls.find(([command]) => command.cmd === "arduino-cli")![0].env;
+  const env = session.runCommand.mock.calls.find(([command]) => command.args[0] === "compile")![0].env;
   expect(env?.CPLUS_INCLUDE_PATH).toBe(test.proven ? "/usr/local/share/arduino-avr/offline-proof" : undefined);
 });
 
@@ -71,6 +74,73 @@ function gate() {
   const promise = new Promise<void>(done => { resolve = done; });
   return { promise, resolve };
 }
+
+it.each([
+  { uid: "0", groups: "0", sudo: false }, { uid: "1000", groups: "1000", sudo: false },
+  { uid: "1000", groups: "1000 27", sudo: true }, { uid: "1001", groups: "1001", sudo: true },
+])("pins both compiler commands for UID $uid and groups $groups", async ({ uid, groups, sudo }) => {
+  const { provider, session } = fakeSession([6, 7], false, [], uid, groups);
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  await createSandboxRunner("image", provider)({ ...input, sketch: "FantaPermissionProbe",
+    files: [{ path: "FantaPermissionProbe.ino", content: "#include <FantaPermissionFixture.h>\n" + input.files[0].content }] });
+  const calls = session.runCommand.mock.calls.map(([command]) => command);
+  expect(calls.filter(c => ["--check-permissions", "compile"].includes(c.args[0])).map(c => [c.cmd, c.sudo]))
+    .toEqual([[launcher, sudo], [launcher, sudo]]);
+  expect(calls.filter(c => c.sudo && !["--check-permissions", "compile"].includes(c.args[0]))).toEqual([]);
+  expect(info).toHaveBeenCalledWith("Sandbox default UID", Number(uid), { sudo });
+});
+
+it.each([
+  { scenario: "missing launcher", code: 127, reason: "SANDBOX_PREPARE_EXIT", uid: null, text: "private-output" },
+  { scenario: "failed with valid identity", code: 1, reason: "SANDBOX_PREPARE_EXIT", uid: 1001, text: "1001\n1001 27\n" },
+  { scenario: "invalid identity", code: 0, reason: "SANDBOX_PREPARE_INVALID_IDENTITY", uid: null, text: "private-output" },
+  { scenario: "SDK exception", code: null, reason: "SANDBOX_PREPARE_COMMAND_FAILED", uid: null, text: "private-output" },
+])("refuses to compile and logs only safe prepare metadata for $scenario", async ({ code, reason, uid, text }) => {
+  const { provider, session } = fakeSession([6, 7]);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const dispatch = session.runCommand.getMockImplementation()!;
+  session.runCommand.mockImplementation(async command => {
+    if (command.args[0] !== "prepare") return dispatch(command);
+    command.stdout?.write(text);
+    if (code === null) throw new Error("private SDK diagnostic");
+    return { exitCode: code };
+  });
+  await expect(createSandboxRunner("image", provider)(input)).rejects.toMatchObject({ code: "BUSY" });
+  expect(warn.mock.calls).toEqual([[reason, { phase: "prepare", exitCode: code, uid, sudo: false }]]);
+  expect(session.writeFiles).not.toHaveBeenCalled();
+  expect(session.runCommand.mock.calls.some(([c]) => c.args[0] === "compile")).toBe(false);
+});
+
+it("preserves a prepare timeout and omits the SDK diagnostic from the warning", async () => {
+  const { provider, session } = fakeSession([6, 7]);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const dispatch = session.runCommand.getMockImplementation()!;
+  session.runCommand.mockImplementation(async c => {
+    if (c.args[0] === "prepare") throw new DOMException("private SDK diagnostic", "TimeoutError");
+    return dispatch(c);
+  });
+  await expect(createSandboxRunner("image", provider)(input)).rejects.toMatchObject({ code: "TIMEOUT" });
+  expect(warn.mock.calls).toEqual([["SANDBOX_PREPARE_COMMAND_FAILED", { phase: "prepare", exitCode: null, uid: null, sudo: false }]]);
+});
+
+it.each([
+  { exitCode: 125, reason: "SANDBOX_GUARD_REJECTED", uid: 1000, sudo: false },
+  { exitCode: 126, reason: "SANDBOX_EXEC_DENIED", uid: 0, sudo: false },
+  { exitCode: 127, reason: "SANDBOX_LAUNCHER_UNAVAILABLE", uid: 1001, sudo: true },
+])("logs only safe metadata and maps compile exit $exitCode to BUSY", async ({ exitCode, reason, uid, sudo }) => {
+  const { session, provider } = fakeSession([6, 7], false, [], String(uid), String(uid));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const dispatch = session.runCommand.getMockImplementation()!;
+  session.runCommand.mockImplementation(async c => {
+    if (c.args[0] !== "compile") return dispatch(c);
+    c.stdout?.write(input.files[0].content);
+    c.stderr?.write("private compiler diagnostic");
+    return { exitCode };
+  });
+  await expect(createSandboxRunner("image", provider)(input)).rejects.toMatchObject({ code: "BUSY" });
+  expect(warn.mock.calls).toEqual([[reason, { phase: "compile", exitCode, uid, sudo }]]);
+  expect(session.readFile).not.toHaveBeenCalled();
+});
 
 it.each([
   { sketch: "Blink", optIn: false, check: "fail" },
@@ -82,10 +152,10 @@ it.each([
   const { provider, session } = fakeSession([6, 7], false, ["0.000000|0|", "0.000000|0|"]);
   const runCommand = session.runCommand.getMockImplementation()!;
   session.runCommand.mockImplementation(async command => {
-    if (command.cmd === "arduino-cli" && optIn && !command.env?.CPLUS_INCLUDE_PATH?.includes("/permission-proof")) {
+    if (command.args[0] === "compile" && optIn && !command.env?.CPLUS_INCLUDE_PATH?.includes("/permission-proof")) {
       return { exitCode: 1 }; // The sketch requested a header that the compiler cannot resolve.
     }
-    if (command.cmd !== "/usr/local/bin/arduino-image-smoke") return runCommand(command);
+    if (command.args[0] !== "--check-permissions") return runCommand(command);
     expect(command.args).toEqual(["--check-permissions"]);
     if (check === "timeout") throw new DOMException("fixture timeout", "TimeoutError");
     return { exitCode: check === "pass" ? 0 : 1 };
@@ -96,8 +166,8 @@ it.each([
   const compiled = !optIn || check === "pass";
   expect(result).toMatchObject({ exitCode: compiled ? 0 : 1, hex: compiled ? hex : undefined });
   const commands = session.runCommand.mock.calls.map(([command]) => command);
-  expect(commands.filter(c => c.cmd === "/usr/local/bin/arduino-image-smoke")).toHaveLength(optIn ? 1 : 0);
-  const cli = commands.find(c => c.cmd === "arduino-cli");
+  expect(commands.filter(c => c.args[0] === "--check-permissions")).toHaveLength(optIn ? 1 : 0);
+  const cli = commands.find(c => c.args[0] === "compile");
   expect(cli?.args[0]).toBe("compile");
   const paths = cli?.env?.CPLUS_INCLUDE_PATH.split(":");
   expect(paths).toContain("/usr/local/share/arduino-avr/offline-proof");
@@ -209,11 +279,10 @@ it("pins operations to the original deny-all session before writing files", asyn
   }));
   expect(provider.create.mock.calls[0][0]).not.toHaveProperty("env");
   expect(currentSession).toHaveBeenCalledOnce();
-  expect(order).toEqual(["curl:arduino", "curl:ip", "mkdir", "write", "compile", "read", "stop", "delete"]);
+  expect(order).toEqual(["curl:arduino", "curl:ip", "prepare", "write", "compile", "read", "stop", "delete"]);
   expect(session.readFile).toHaveBeenCalledWith({ path: "/work/out/Blink.ino.hex" }, expect.anything());
   expect(session.runCommand).toHaveBeenCalledWith(expect.objectContaining({
-    cmd: "arduino-cli", timeoutMs: COMPILE_TIMEOUT_MS,
-    env: expect.objectContaining({ ARDUINO_LOCALE: "en" }),
+    cmd: launcher, args: expect.arrayContaining(["compile"]), timeoutMs: COMPILE_TIMEOUT_MS, sudo: false,
   }));
   expect(session.runCommand.mock.calls[1][0].args).toEqual(expect.arrayContaining(["--noproxy", "*", "https://1.1.1.1/"]));
   for (const [probe] of session.runCommand.mock.calls.slice(0, 2)) {
@@ -229,8 +298,8 @@ it("uses preinstalled libraries with deny-all from creation and excludes sketch.
     ...withLibraries, files: [...input.files, { path: "sketch.yaml", content: "default_profile: another" }],
   });
   expect(provider.create).toHaveBeenCalledWith(expect.objectContaining({ networkPolicy: "deny-all" }));
-  expect(order).toEqual(["curl:arduino", "curl:ip", "mkdir", "write", "compile", "read", "stop", "delete"]);
-  expect(session.writeFiles).toHaveBeenCalledWith([{ path: "/work/src/Blink/Blink.ino", content: input.files[0].content }], expect.anything());
+  expect(order).toEqual(["curl:arduino", "curl:ip", "prepare", "write", "compile", "read", "stop", "delete"]);
+  expect(session.writeFiles).toHaveBeenCalledWith([{ path: "/work/src/Blink/Blink.ino", mode: 0o444, content: input.files[0].content }], expect.anything());
 });
 
 it.each([input, withLibraries])("refuses to write if session policy readback does not say deny-all", async (request) => {
@@ -275,22 +344,26 @@ it("keeps a successful response when deferred deletion fails", async () => {
 });
 
 it.each([[1000, "BUSY"], [COMPILE_TIMEOUT_MS, "TIMEOUT"]])("classifies exit 137 after %d ms as %s", async (elapsed, code) => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   let time = 0;
   vi.spyOn(performance, "now").mockImplementation(() => time);
   const { provider, session, order } = fakeSession([]);
   session.runCommand.mockResolvedValueOnce({ exitCode: 7 }).mockResolvedValueOnce({ exitCode: 7 })
-    .mockResolvedValueOnce({ exitCode: 0 }).mockImplementationOnce(async () => {
+    .mockImplementationOnce(async ({ stdout }) => { stdout?.write("1000\n1000\n"); return { exitCode: 0 }; }).mockImplementationOnce(async () => {
       time = elapsed as number;
       return { exitCode: 137 };
     });
   await expect(createSandboxRunner("image", provider)(input)).rejects.toMatchObject({ code });
+  expect(warn).not.toHaveBeenCalled();
   expect(order.slice(-2)).toEqual(["stop", "delete"]);
 });
 
 it("cleans up after an unexpected operation failure", async () => {
   const { provider, session, order } = fakeSession([7, 7]);
-  session.writeFiles.mockRejectedValueOnce(new Error("write failed"));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  session.writeFiles.mockRejectedValueOnce(new Error(input.files[0].content));
   await expect(createSandboxRunner("image", provider)(input)).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+  expect(warn.mock.calls).toEqual([["SANDBOX_PREPARE_WRITE_FAILED", { phase: "prepare", exitCode: null, uid: 1000, sudo: false }]]);
   expect(order.slice(-2)).toEqual(["stop", "delete"]);
 });
 
@@ -345,7 +418,7 @@ it("combines stdout and stderr sizes, aborts the command and reports COMPILE_ERR
   const { provider, session, order } = fakeSession([]);
   let commandSignal: AbortSignal | undefined;
   session.runCommand.mockResolvedValueOnce({ exitCode: 7 }).mockResolvedValueOnce({ exitCode: 7 })
-    .mockResolvedValueOnce({ exitCode: 0 }).mockImplementationOnce(async ({ stdout, stderr, signal }) => {
+    .mockImplementationOnce(async ({ stdout }) => { stdout?.write("1000\n1000\n"); return { exitCode: 0 }; }).mockImplementationOnce(async ({ stdout, stderr, signal }) => {
       commandSignal = signal;
       stdout?.write(Buffer.alloc(MAX_CLI_OUTPUT_BYTES));
       expect(signal.aborted).toBe(false);

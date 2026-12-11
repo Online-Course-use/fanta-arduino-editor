@@ -8,6 +8,7 @@ const read = (path: string) => readFileSync(new URL(path, project), "utf8").repl
 const dockerfile = read("compiler/image/Dockerfile");
 const cliConfig = read("compiler/image/arduino-cli.yaml");
 const wrapper = read("compiler/image/arduino-cli");
+const launcher = read("compiler/image/arduino-sandbox");
 const smoke = read("compiler/image/smoke.sh");
 const libraries = read("compiler/image/libraries.txt").trim().split("\n").map((row) => row.split("|"));
 const release = read(".github/workflows/image.yml");
@@ -28,14 +29,22 @@ function keysUnder(source: string, key: string): string[] {
 }
 
 describe("Arduino AVR image", () => {
-  it("ships the permission controls in version 1.0.1 and checks effective runtime permissions", () => {
-    expect(dockerfile).toContain('org.opencontainers.image.version="1.0.1"');
+  it("ships a restricted compiler launcher and checks its effective permissions", () => {
+    expect(dockerfile).toContain('org.opencontainers.image.version="1.0.2"');
     expect(dockerfile).toContain("chown root:root /etc; chmod 0755 /etc");
     expect(dockerfile).toContain("chmod 0400 /etc/fanta-image-check/FantaPrivateFixture.h");
     expect(dockerfile).toContain("chmod 0444 /etc/fanta-image-check/FantaPublicFixture.h");
     expect(dockerfile).toContain("/usr/local/share/arduino-avr/offline-proof/FantaOfflineFixture.h");
-    expect(wrapper.trim().split("\n")).toEqual(["#!/bin/sh",
-      'exec /usr/local/libexec/arduino-cli --config-file /usr/local/share/arduino-avr/arduino-cli.yaml "$@"']);
+    expect(read("compiler/image/.dockerignore")).toContain("!arduino-sandbox");
+    expect(dockerfile).toContain("COPY --chmod=0755 arduino-sandbox /usr/local/bin/arduino-sandbox");
+    expect(dockerfile).toContain("USER root\nRUN /usr/local/bin/arduino-sandbox --check-permissions\nUSER 1000:1000");
+    expect(dockerfile).toContain("install -d -m 0755 /work/out");
+    expect(launcher).toContain("--reuid=1000 --regid=1000 --clear-groups --bounding-set=-all");
+    expect(launcher).toContain('--inh-caps=-all --ambient-caps=-all --no-new-privs -- "$@"');
+    expect(launcher).toContain("/usr/bin/env -i");
+    expect(wrapper).toContain("[ ! -r /etc/fanta-image-check/FantaPrivateFixture.h ] || exit 125");
+    expect(smoke).toContain("NoNewPrivs:");
+    expect(smoke).toContain("CapEff:");
     expect(dockerfile).toContain("/usr/local/share/arduino-avr/permission-proof/FantaPermissionFixture.h");
     expect(smoke).toContain('test ! -w "$path"');
     expect(smoke).toContain('test ! -r "$fixture/FantaPrivateFixture.h"');

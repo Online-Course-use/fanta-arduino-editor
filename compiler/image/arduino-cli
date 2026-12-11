@@ -1,2 +1,11 @@
 #!/bin/sh
+if [ "${1:-}" = compile ]; then
+  # A changed runtime mount or identity is an infrastructure failure.
+  [ "$(/usr/bin/id -u)" = 1000 ] && [ "$(/usr/bin/id -g)" = 1000 ] || exit 125
+  [ ! -r /etc/fanta-image-check/FantaPrivateFixture.h ] || exit 125
+  for path in /etc /etc/hosts /etc/hostname /etc/resolv.conf /etc/fanta-image-check \
+      /etc/fanta-image-check/FantaPublicFixture.h /etc/fanta-image-check/FantaPrivateFixture.h; do
+    [ ! -w "$path" ] || exit 125
+  done
+fi
 exec /usr/local/libexec/arduino-cli --config-file /usr/local/share/arduino-avr/arduino-cli.yaml "$@"
