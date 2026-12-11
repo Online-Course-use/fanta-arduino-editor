@@ -15,12 +15,13 @@ type Invocation = Parameters<Session["runCommand"]>[0];
 
 afterEach(() => vi.restoreAllMocks());
 
-function fakeSession(probeExitCodes: number[], stalePolicy = false) {
+function fakeSession(probeExitCodes: number[], stalePolicy = false, summaries: string[] = []) {
   const order: string[] = [];
   const probeResults = [...probeExitCodes];
   let policy: NetworkPolicy | undefined = stalePolicy ? "allow-all" : undefined;
   const runCommand = vi.fn(async ({ cmd, args, stdout }: Invocation) => {
     if (cmd === "curl") {
+      if (summaries.length) stdout?.write(summaries.shift());
       order.push(args.at(-1)?.includes("arduino") ? "curl:arduino" : "curl:ip");
       return { exitCode: probeResults.shift() ?? 127 };
     }
@@ -50,11 +51,58 @@ function fakeSession(probeExitCodes: number[], stalePolicy = false) {
 const libraries = [{ name: "Servo", version: "1.3.0" }];
 const withLibraries = { ...input, libraries };
 
+it.each([
+  { codes: [6, 7], summaries: ["0.000000|0|", "0.000000|0|"], proven: true },
+  { codes: [28, 7], summaries: ["0.000000|0|", "0.000000|0|"], proven: true },
+  { codes: [28, 7], summaries: ["0.032000|1|127.0.0.1", "0.000000|0|"], proven: false },
+  { codes: [7, 35], summaries: ["0.000000|0|", "0.000000|0|"], proven: false },
+  { codes: [7, 7], summaries: ["", "0.000000|0|"], proven: false },
+  { codes: [6, 7], summaries: ["0.000000|0|", "0.000000|0|1.1.1.1"], proven: false },
+  { codes: [6, 28], summaries: ["0.000000|0|", "0.000000|0|1.1.1.1"], proven: false },
+])("exposes the offline fixture only when both existing connections report no peer: $codes / $summaries", async test => {
+  const { provider, session } = fakeSession(test.codes, false, [...test.summaries]);
+  await createSandboxRunner("fixture-image", provider)(input);
+  const env = session.runCommand.mock.calls.find(([command]) => command.cmd === "arduino-cli")![0].env;
+  expect(env?.CPLUS_INCLUDE_PATH).toBe(test.proven ? "/usr/local/share/arduino-avr/offline-proof" : undefined);
+});
+
 function gate() {
   let resolve!: () => void;
   const promise = new Promise<void>(done => { resolve = done; });
   return { promise, resolve };
 }
+
+it.each([
+  { sketch: "Blink", optIn: false, check: "fail" },
+  { sketch: "FantaPermissionProbe", optIn: false, check: "fail" },
+  { sketch: "FantaPermissionProbe", optIn: true, check: "pass" },
+  { sketch: "FantaPermissionProbe", optIn: true, check: "fail" },
+  { sketch: "FantaPermissionProbe", optIn: true, check: "timeout" },
+])("calls the compiler for $sketch (proof requested: $optIn, check: $check)", async ({ sketch, optIn, check }) => {
+  const { provider, session } = fakeSession([6, 7], false, ["0.000000|0|", "0.000000|0|"]);
+  const runCommand = session.runCommand.getMockImplementation()!;
+  session.runCommand.mockImplementation(async command => {
+    if (command.cmd === "arduino-cli" && optIn && !command.env?.CPLUS_INCLUDE_PATH?.includes("/permission-proof")) {
+      return { exitCode: 1 }; // The sketch requested a header that the compiler cannot resolve.
+    }
+    if (command.cmd !== "/usr/local/bin/arduino-image-smoke") return runCommand(command);
+    expect(command.args).toEqual(["--check-permissions"]);
+    if (check === "timeout") throw new DOMException("fixture timeout", "TimeoutError");
+    return { exitCode: check === "pass" ? 0 : 1 };
+  });
+  const content = (optIn ? "#include <FantaPermissionFixture.h>\n" : "") + input.files[0].content;
+  const program = { ...input, sketch, files: [{ path: sketch + ".ino", content }] };
+  const result = await createSandboxRunner("fixture-image", provider)(program);
+  const compiled = !optIn || check === "pass";
+  expect(result).toMatchObject({ exitCode: compiled ? 0 : 1, hex: compiled ? hex : undefined });
+  const commands = session.runCommand.mock.calls.map(([command]) => command);
+  expect(commands.filter(c => c.cmd === "/usr/local/bin/arduino-image-smoke")).toHaveLength(optIn ? 1 : 0);
+  const cli = commands.find(c => c.cmd === "arduino-cli");
+  expect(cli?.args[0]).toBe("compile");
+  const paths = cli?.env?.CPLUS_INCLUDE_PATH.split(":");
+  expect(paths).toContain("/usr/local/share/arduino-avr/offline-proof");
+  expect(paths?.includes("/usr/local/share/arduino-avr/permission-proof")).toBe(check === "pass");
+});
 
 it.each([
   { scenario: "success", phases: ["create", "network", "prepare", "compile", "read", "cleanup"] },

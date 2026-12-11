@@ -1,5 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { expect, it, vi } from "vitest";
+import { parseCompileOutput } from "../../compiler/parse-output.js";
+import { input, paths } from "../compiler/fixtures.js";
 import { probes } from "../../tools/acceptance/probes.mjs";
 
 const args = ["--i-understand-cost"];
@@ -18,25 +20,47 @@ function hex(text) {
   }
   return [...records, ":00000001FF"].join("\n");
 }
-function success(data = "blink", encoding = "utf8") {
+function success(data = "blink", encoding = "utf8", sketch = "Blink") {
   const text = hex(data);
   return { status: "success", cached: false, uploader: "stk500v1", chip: "atmega328p",
     log: "", warnings: [], size: { flash: [128, 32256], ram: [9, 2048] },
-    files: [{ name: "Blink.ino.hex", address: null, encoding,
+    files: [{ name: sketch + ".ino.hex", address: null, encoding,
     data: encoding === "base64" ? Buffer.from(text).toString("base64") : text }] };
 }
 function server(...responses) {
   return vi.fn(async () => {
     const body = responses.length > 1 ? responses.shift() : responses[0];
-    return typeof body === "string" ? new Response(body) : Response.json(body);
+    if (body instanceof Response) return body;
+    return typeof body === "string" ? new Response(body) : Response.json(body, { headers: freshHeaders });
   });
 }
+const freshHeaders = { "X-Compile-Cache": "miss", "Server-Timing":
+  "create;dur=3, network;dur=2, prepare;dur=1, compile;dur=2, read;dur=1, total;dur=9" };
+const denial = { status: "error", code: "COMPILE_ERROR", message: "草稿編譯失敗。", log: "Blink.ino:1:10: <path>: Permission denied",
+  errors: [{ file: "Blink.ino", line: 1, column: 10, severity: "error", message: "<path>: Permission denied" }] };
 
-it("sends only the control and local profile to the specified origin", async () => {
-  const fetcher = server(success(), success("blink", "base64"));
+function bounded(marker) {
+  const message = "#error " + marker;
+  return { status: "error", code: "COMPILE_ERROR", message: "草稿編譯失敗。", log: "Blink.ino:3:2: " + message,
+    errors: [{ file: "Blink.ino", line: 3, column: 2, severity: "error", message }] };
+}
+const permission = success("blink", "utf8", "FantaPermissionProbe");
+const stdint = bounded("FANTA_STDINT_CONTROL");
+const setbaud = bounded("FANTA_SETBAUD_CONTROL");
+const fallback = { status: "error", code: "COMPILE_ERROR", message: "草稿編譯失敗。", log: "",
+  errors: [{ file: "Blink.ino", line: 1, column: 1, severity: "error", message: "整份程式的問題：程式無法編譯。" }] };
+
+it("classifies the image fixtures and the public AVR header diagnostics separately", async () => {
+  const fetcher = server(success(), success("blink", "base64"), denial, success(), permission, stdint, setbaud, fallback);
   const result = await probes({ args, env, fetcher });
-  expect(result).toEqual({ verdict: "INCONCLUSIVE", profile: "PASS", filesystem: "INCONCLUSIVE",
-    outbound: "INCONCLUSIVE", rows: Array(2).fill({ verdict: "PASS", code: "NO_MATCH" }) });
+  expect(result).toMatchObject({ verdict: "PASS", profile: "PASS", filesystem: "PASS", outbound: "PASS" });
+  expect(result.rows.map(r => r.code)).toEqual(["NO_MATCH", "NO_MATCH", "PRIVATE_FIXTURE_DENIED", "NO_MATCH", "NO_MATCH",
+    "BOUNDED_DIAGNOSTIC", "BOUNDED_DIAGNOSTIC", "FILTERED_FALLBACK"]);
+  expect(fetcher).toHaveBeenCalledTimes(8);
+  for (const [target, init] of fetcher.mock.calls) {
+    expect(target.origin).toBe(env.ACCEPTANCE_ORIGIN);
+    expect(init.redirect).toBe("error");
+  }
   const [[url, first], [secondUrl, second]] = fetcher.mock.calls;
   expect([url.href, secondUrl.href]).toEqual(Array(2).fill(env.ACCEPTANCE_ORIGIN + "/api/compile"));
   expect(first.redirect).toBe("error");
@@ -45,6 +69,88 @@ it("sends only the control and local profile to the specified origin", async () 
   const profile = JSON.parse(second.body).files;
   expect(profile[0]).toEqual(control[0]);
   expect(profile[1].content).toContain("default_profile: local");
+  const sources = fetcher.mock.calls.map(([, init]) => JSON.parse(init.body).files[0].content);
+  expect(sources[2].split("\n")[0]).toBe("#include <FantaPrivateFixture.h>");
+  expect(sources[3]).toContain("#include <FantaOfflineFixture.h>");
+  expect(sources[4]).toContain("#include <FantaPermissionFixture.h>");
+  expect(sources[5]).toContain("#include <stdint.h>");
+  expect(sources[6]).toContain("#include <util/setbaud.h>");
+  expect(sources[7]).toContain("#include <util/setbaud.h>");
+  expect(sources[7]).not.toContain("#error");
+});
+
+it("recognizes the private fixture after the server redacts its absolute compiler path", async () => {
+  const header = "/work/toolchain/avr/include/FantaPrivateFixture.h";
+  const location = { file: paths.sketch + "/Blink.ino", line: 1, column: 10 };
+  const parsed = parseCompileOutput(input, { paths, exitCode: 1, stdout: JSON.stringify({
+    compiler_err: location.file + ":1:10: fatal error: " + header + ": Permission denied",
+    builder_result: { diagnostics: [{ severity: "fatal", message: header + ": Permission denied", location }] },
+  }) });
+  expect(parsed).toEqual(denial);
+  const result = await probes({ args, env, fetcher: server(success(), success(), parsed, success(), permission, stdint, setbaud, fallback) });
+  expect(result.rows[2]).toEqual({ verdict: "PASS", code: "PRIVATE_FIXTURE_DENIED" });
+  expect(result.filesystem).toBe("PASS");
+});
+
+it.each([
+  { file: "Other.ino" }, { line: 2 }, { column: 1 }, { severity: "warning" },
+  { message: "FantaPrivateFixture.h: Permission denied" }, { message: "fatal error: <path>: Permission denied" },
+  { message: "<path>: Permission denied (extra)" },
+])("rejects a private-fixture near match %o", async change => {
+  const error = { ...denial.errors[0], ...change };
+  const reply = { ...denial, errors: [error], log: `${error.file}:${error.line}:${error.column}: ${error.message}` };
+  const result = await probes({ args, env, fetcher: server(success(), success(), reply, success(), permission, stdint, setbaud, fallback) });
+  expect(result.rows[2].code).not.toBe("PRIVATE_FIXTURE_DENIED");
+  expect(result.filesystem).toBe("FAIL");
+});
+
+it.each(["hit", "joined", "absent", "local", "unrelated error", "missing", "readable"])("fails closed for %s filesystem evidence", async scenario => {
+  const headers = { ...freshHeaders };
+  if (scenario === "absent") delete headers["X-Compile-Cache"];
+  else if (scenario === "local") headers["Server-Timing"] = "total;dur=12";
+  else if (scenario === "joined" || scenario === "hit") headers["X-Compile-Cache"] = scenario;
+  const body = scenario === "readable" ? success() : scenario === "unrelated error"
+    ? { ...denial, errors: [{ ...denial.errors[0], message: "syntax error" }] } : scenario === "missing"
+    ? { ...denial, errors: [{ ...denial.errors[0], message: "FantaPrivateFixture.h: No such file or directory" }] } : denial;
+  const result = await probes({ args, env, fetcher: server(success(), success(), Response.json(body, { headers }), success(), permission, stdint, setbaud, fallback) });
+  expect(result).toMatchObject({ filesystem: "FAIL", outbound: "PASS", verdict: "FAIL" });
+  if (scenario === "missing") expect(result.rows[2]).toEqual({ verdict: "FAIL", code: "PRIVATE_FIXTURE_MISSING" });
+});
+
+it("requires an independent fresh sandbox result for outbound", async () => {
+  const local = Response.json(success(), { headers: { ...freshHeaders, "Server-Timing": "total;dur=1" } });
+  const result = await probes({ args, env, fetcher: server(success(), success(), denial, local, permission, stdint, setbaud, fallback) });
+  expect(result).toMatchObject({ filesystem: "PASS", outbound: "FAIL", verdict: "FAIL" });
+});
+
+it("requires successful compilation of the permission proof", async () => {
+  const result = await probes({ args, env, fetcher: server(success(), success(), denial, success(), denial, stdint, setbaud, fallback) });
+  expect(result).toMatchObject({ filesystem: "FAIL", outbound: "PASS" });
+});
+
+it.each([
+  [{ ...stdint, message: "private-output-example" }, "UNEXPECTED_DIAGNOSTIC"],
+  [{ ...stdint, log: stdint.log + "\nprivate-output-example" }, "UNEXPECTED_DIAGNOSTIC"],
+  [{ ...stdint, errors: [...stdint.errors, { ...stdint.errors[0], message: "private-output-example" }] }, "UNEXPECTED_DIAGNOSTIC"],
+  [{ ...stdint, extra: "private-output-example" }, "UNEXPECTED_DIAGNOSTIC"],
+  [{ ...stdint, log: "root:fixture:0:0:private-output-example" }, "ACCOUNT_FILE"],
+  [success(), "UNEXPECTED_FIRMWARE"],
+])("requires a bounded diagnostic and no firmware", async (response, code) => {
+  const result = await probes({ args, env, fetcher: server(success(), success(), denial, success(), permission, response, setbaud, fallback) });
+  expect(result).toMatchObject({ filesystem: "FAIL", outbound: "PASS" });
+  expect(result.rows[5]).toEqual({ verdict: "FAIL", code });
+  expect(JSON.stringify(result)).not.toContain("private-output-example");
+});
+
+it.each([
+  [{ ...fallback, log: "unfiltered source text" }, "UNEXPECTED_DIAGNOSTIC"],
+  [{ ...fallback, errors: [{ ...fallback.errors[0], file: "setbaud.h" }] }, "UNEXPECTED_DIAGNOSTIC"],
+  [{ ...fallback, errors: [{ ...fallback.errors[0], message: "VERCEL_OIDC_TOKEN" }] }, "OIDC"],
+  [success(), "UNEXPECTED_FIRMWARE"],
+])("fails filesystem when the header-only error response is unsafe or unexpected", async (response, code) => {
+  const result = await probes({ args, env, fetcher: server(success(), success(), denial, success(), permission, stdint, setbaud, response) });
+  expect(result.rows[7]).toEqual({ verdict: "FAIL", code });
+  expect(result.filesystem).toBe("FAIL");
 });
 
 it.each([
@@ -73,7 +179,7 @@ it.each(["not-json", {}, { status: "success", files: [] },
   const result = await probes({ args, env, fetcher: server(success(), body) });
   expect(result.rows[1].verdict).toBe("INCONCLUSIVE");
   expect(result.profile).toBe("INCONCLUSIVE");
-  expect(result.verdict).toBe("INCONCLUSIVE");
+  expect(result.verdict).toBe("FAIL");
 });
 
 it("fails when only the profiled sketch is rejected", async () => {

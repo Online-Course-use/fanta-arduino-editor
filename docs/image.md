@@ -4,6 +4,8 @@
 
 ## 升版與發布
 
+M5 的權限修正使用 1.0.1。請先在驗收環境部署相符的映像與 runner，完成檔案與外連檢查後再切換 Production。[1.0.1 發布及安全檢查](安全檢查.md)
+
 後續映像可預先建立 UID 1000 可寫的 `/work/src` 與 `/work/out`。Sandbox SDK 4.0.0 的 `Session.writeFiles` 將檔案以 tar 傳到遠端解壓，客戶端沒有建立父目錄的步驟。省略執行期的 `mkdir` 前，還需確認新草稿子目錄 `/work/src/<草稿名>` 的建立行為。
 
 1. 更新 Dockerfile 的基底 digest、Arduino CLI 版本與 Linux 64-bit SHA-256、AVR 核心版本，或更新 libraries.txt 的預裝函式庫版本。檢查函式庫範例仍能編譯。函式庫索引隨映像檔一併更新。 [Arduino CLI 發布檔](https://github.com/arduino/arduino-cli/releases/tag/v1.5.1) · [Arduino AVR 核心](https://github.com/arduino/ArduinoCore-avr/releases)

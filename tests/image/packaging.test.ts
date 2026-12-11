@@ -28,6 +28,21 @@ function keysUnder(source: string, key: string): string[] {
 }
 
 describe("Arduino AVR image", () => {
+  it("ships the permission controls in version 1.0.1 and checks effective runtime permissions", () => {
+    expect(dockerfile).toContain('org.opencontainers.image.version="1.0.1"');
+    expect(dockerfile).toContain("chown root:root /etc; chmod 0755 /etc");
+    expect(dockerfile).toContain("chmod 0400 /etc/fanta-image-check/FantaPrivateFixture.h");
+    expect(dockerfile).toContain("chmod 0444 /etc/fanta-image-check/FantaPublicFixture.h");
+    expect(dockerfile).toContain("/usr/local/share/arduino-avr/offline-proof/FantaOfflineFixture.h");
+    expect(wrapper.trim().split("\n")).toEqual(["#!/bin/sh",
+      'exec /usr/local/libexec/arduino-cli --config-file /usr/local/share/arduino-avr/arduino-cli.yaml "$@"']);
+    expect(dockerfile).toContain("/usr/local/share/arduino-avr/permission-proof/FantaPermissionFixture.h");
+    expect(smoke).toContain('test ! -w "$path"');
+    expect(smoke).toContain('test ! -r "$fixture/FantaPrivateFixture.h"');
+    expect(smoke).toContain("FantaPrivateFixture) reason='Permission denied'");
+    expect(smoke).toContain("FantaOfflineFixture) reason='No such file or directory'");
+    expect(smoke).toContain("#include <FantaPublicFixture.h>");
+  });
   it("pins the Linux amd64 base, Arduino CLI checksum and AVR version", () => {
     expect(dockerfile).toMatch(/^FROM --platform=linux\/amd64 .+@sha256:[a-f0-9]{64}$/m);
     expect(dockerfile).toContain("ARDUINO_CLI_VERSION=1.5.1");
@@ -73,12 +88,14 @@ describe("Arduino AVR image", () => {
     for (const source of [dockerfile, smoke]) expect(source).toContain("find /work/cache/cores -type f -name core.a");
     expect(smoke).toContain("--warnings all --verbose");
     expect(smoke).toContain('"$scratch/Pulse" >"$scratch/pulse.log"');
-    expect(smoke).toContain('test "$(id -u)" -ne 0');
+    expect(smoke).toContain('test "$(id -u)" = 1000');
     expect(smoke).toContain("test -w /work/sketchbook/libraries");
     expect(smoke).toContain("test -s /work/toolchain/package_index.json");
     expect(smoke).toContain("test -s /work/toolchain/library_index.json");
     expect(smoke).toContain("Using precompiled core:");
     expect(smoke).toContain("curl --version");
+    expect(smoke).toContain('"$0" --observe-deny-all');
+    expect(smoke).toContain("--write-out '%{time_connect}|%{num_connects}|%{remote_ip}'");
   });
 });
 

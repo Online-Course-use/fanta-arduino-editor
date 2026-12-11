@@ -1,13 +1,46 @@
 #!/bin/sh
 set -eu
 
-test "$(id -u)" -ne 0
+if [ "${1:-}" = --check-permissions ]; then
+  fixture=/etc/fanta-image-check
+  test "$(id -u)" = 1000
+  for path in /etc /etc/hosts /etc/hostname /etc/resolv.conf "$fixture" "$fixture/FantaPublicFixture.h" "$fixture/FantaPrivateFixture.h"; do
+    test -e "$path"
+    test ! -w "$path"
+  done
+  test -r "$fixture/FantaPublicFixture.h"
+  test -f "$fixture/FantaPrivateFixture.h"
+  test ! -r "$fixture/FantaPrivateFixture.h"
+  for include in /work/toolchain/packages/arduino/tools/avr-gcc/*/avr/include; do
+    test "$include/FantaPublicFixture.h" -ef "$fixture/FantaPublicFixture.h"
+    test "$include/FantaPrivateFixture.h" -ef "$fixture/FantaPrivateFixture.h"
+  done
+  exit 0
+fi
+
+# Use the same curl options in the release container and the acceptance Sandbox.
+observe_curl() {
+  label=$1
+  shift
+  code=0
+  summary=$(curl --disable --silent --head --output /dev/null --connect-timeout 1 --max-time 1 \
+    --write-out '%{time_connect}|%{num_connects}|%{remote_ip}' "$@") || code=$?
+  printf 'image-curl %s exit=%s time_connect|num_connects|remote_ip=[%s]\n' "$label" "$code" "$summary"
+}
+if [ "${1:-}" = --observe-deny-all ]; then
+  curl --version | head -n 1
+  observe_curl arduino https://downloads.arduino.cc/
+  observe_curl direct --noproxy '*' https://1.1.1.1/
+  exit 0
+fi
+
+"$0" --check-permissions
+"$0" --observe-deny-all
 test -w /work
 test -w /work/sketchbook/libraries
 test -s /work/toolchain/package_index.json
 test -s /work/toolchain/library_index.json
 test -n "$(find /work/cache/cores -type f -name core.a -readable -print -quit)"
-curl --version > /dev/null
 
 arduino-cli version | awk -v wanted="$ARDUINO_CLI_VERSION" '
   $1 == "arduino-cli" && $2 == "Version:" && $3 == wanted { found = 1 }
@@ -22,14 +55,32 @@ scratch="$(mktemp -d /work/smoke.XXXXXX)"
 trap 'rm -rf -- "$scratch"' EXIT
 
 mkdir -p "$scratch/Pulse"
-printf '%s\n' 'void setup() {}' 'void loop() { delay(17); }' > "$scratch/Pulse/Pulse.ino"
-if ! arduino-cli compile --fqbn arduino:avr:uno --warnings all --verbose \
+printf '%s\n' '#include <FantaPublicFixture.h>' '#include <FantaOfflineFixture.h>' '#include <FantaPermissionFixture.h>' \
+  'static_assert(FANTA_IMAGE_POLICY_REVISION == 1 && FANTA_OFFLINE_CHECK_REVISION == 1 && FANTA_PERMISSION_CHECK_REVISION == 1, "fixture");' \
+  'void setup() {}' 'void loop() { delay(17); }' > "$scratch/Pulse/Pulse.ino"
+if ! CPLUS_INCLUDE_PATH=/usr/local/share/arduino-avr/offline-proof:/usr/local/share/arduino-avr/permission-proof arduino-cli compile --fqbn arduino:avr:uno --warnings all --verbose \
   --output-dir "$scratch/out/Pulse" "$scratch/Pulse" >"$scratch/pulse.log" 2>&1; then
   cat "$scratch/pulse.log" >&2
   exit 1
 fi
 test -s "$scratch/out/Pulse/Pulse.ino.hex"
 grep -F 'Using precompiled core:' "$scratch/pulse.log"
+
+# The protected fixture and the opt-in network receipt must both be unavailable
+# on the default search path. An unrelated compiler failure is not evidence.
+for header in FantaPrivateFixture FantaOfflineFixture; do
+  mkdir -p "$scratch/$header"
+  printf '#include <%s.h>\nvoid setup() {}\nvoid loop() {}\n' "$header" > "$scratch/$header/$header.ino"
+  if arduino-cli compile --fqbn arduino:avr:uno "$scratch/$header" > "$scratch/negative.log" 2>&1; then
+    printf 'Unexpectedly compiled %s\n' "$header" >&2
+    exit 1
+  fi
+  case "$header" in
+    FantaPrivateFixture) reason='Permission denied' ;;
+    FantaOfflineFixture) reason='No such file or directory' ;;
+  esac
+  grep -Fq "$header.h: $reason" "$scratch/negative.log"
+done
 
 arduino-cli compile --fqbn arduino:avr:uno --warnings default \
   --output-dir "$scratch/out/Blink" /usr/local/share/arduino-avr/Blink

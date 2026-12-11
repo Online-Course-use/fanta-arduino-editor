@@ -1,6 +1,7 @@
 FROM --platform=linux/amd64 docker.io/library/buildpack-deps:bookworm-curl@sha256:d1f028369772013fe9aa1634329843d4ad1a6f22ab0b265f752cea293bbaedae
 
 ARG TARGETARCH
+LABEL org.opencontainers.image.version="1.0.1"
 ENV ARDUINO_CLI_VERSION=1.5.1 \
     ARDUINO_CLI_SHA256=28a8e119c498a25607821c36cb2dc49e8463941b261a0d99091baa7bc692dd2b \
     ARDUINO_AVR_VERSION=1.8.8 \
@@ -29,6 +30,22 @@ COPY --chmod=0755 smoke.sh /usr/local/bin/arduino-image-smoke
 COPY arduino-cli.yaml libraries.txt /usr/local/share/arduino-avr/
 COPY Blink/Blink.ino /usr/local/share/arduino-avr/Blink/Blink.ino
 
+# Both headers are harmless fixtures. Their directory is owned by the image,
+# and only the public control is readable by the compiler identity.
+RUN set -eu; \
+    install -d -m 0755 /etc/fanta-image-check; \
+    printf '%s\n' '#define FANTA_IMAGE_POLICY_REVISION 1' > /etc/fanta-image-check/FantaPublicFixture.h; \
+    printf '%s\n' '/* synthetic permission fixture */' > /etc/fanta-image-check/FantaPrivateFixture.h; \
+    chmod 0444 /etc/fanta-image-check/FantaPublicFixture.h; \
+    chmod 0400 /etc/fanta-image-check/FantaPrivateFixture.h; \
+    install -d -m 0755 /usr/local/share/arduino-avr/offline-proof; \
+    install -d -m 0755 /usr/local/share/arduino-avr/permission-proof; \
+    printf '%s\n' '#define FANTA_PERMISSION_CHECK_REVISION 1' > /usr/local/share/arduino-avr/permission-proof/FantaPermissionFixture.h; \
+    printf '%s\n' '#define FANTA_OFFLINE_CHECK_REVISION 1' > /usr/local/share/arduino-avr/offline-proof/FantaOfflineFixture.h; \
+    chown root:root /etc; chmod 0755 /etc; \
+    find /etc -xdev \( -type f -o -type d \) -uid 1000 -exec chown root '{}' +; \
+    find /etc -xdev \( -type f -o -type d \) -perm /022 -exec chmod go-w '{}' +
+
 USER 1000:1000
 WORKDIR /work
 
@@ -36,6 +53,10 @@ RUN set -eu; \
     arduino-cli core update-index; \
     arduino-cli lib update-index; \
     arduino-cli core install "arduino:avr@$ARDUINO_AVR_VERSION"; \
+    set -- /work/toolchain/packages/arduino/tools/avr-gcc/*/avr/include; \
+    test "$#" -eq 1; test -d "$1"; \
+    ln -s /etc/fanta-image-check/FantaPublicFixture.h "$1/FantaPublicFixture.h"; \
+    ln -s /etc/fanta-image-check/FantaPrivateFixture.h "$1/FantaPrivateFixture.h"; \
     while IFS='|' read -r library version header; do \
       arduino-cli lib install --no-deps "$library@$version"; \
     done < /usr/local/share/arduino-avr/libraries.txt; \

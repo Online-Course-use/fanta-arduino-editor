@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { decodeJwt, exportPKCS8, exportSPKI, generateKeyPair, jwtVerify } from "jose";
 import { createCompileHandler } from "../../compiler/handler.js";
-import { output } from "../compiler/fixtures.js";
+import { input, output } from "../compiler/fixtures.js";
 import { signToken } from "../../tools/acceptance/sign-token.mjs";
 import { createClient } from "../../tools/acceptance/common.mjs";
 import { inspectResponse } from "../../tools/acceptance/inspect.mjs";
@@ -123,9 +123,10 @@ it.each([false, true])("starts all 30 requests before the first response and san
 
 it.each(["normal", "missing retry header", "wrong HTTP status"])("checks the API contract with an in-memory server: %s", async scenario => {
   const counts = new Map();
+  const run = vi.fn(async () => ({ ...output, hex }));
   const handle = createCompileHandler({
     env: { VITE_TOKEN_PUBLIC_KEY: pub },
-    run: async () => ({ ...output, hex }),
+    run,
     limit: async sub => {
       const count = (counts.get(sub) ?? 0) + 1;
       counts.set(sub, count);
@@ -145,16 +146,75 @@ it.each(["normal", "missing retry header", "wrong HTTP status"])("checks the API
   expect(result.rows[0]).toMatchObject({ status: wrongStatus ? 403 : 401, code: "INVALID_TOKEN", pass: !wrongStatus });
   expect(result.rows.slice(1, -1).every(r => r.pass)).toBe(true);
   expect(result.rows.at(-1)).toMatchObject({ status: 429, code: "RATE_LIMITED", pass: scenario !== "missing retry header" });
-  expect(result.verdict).toBe(scenario === "normal" ? "PARTIAL" : "FAIL");
+  expect(result.verdict).toBe(scenario === "normal" ? "PASS" : "FAIL");
+  expect(run).toHaveBeenCalledTimes(12); // Two valid profiles plus ten allowed quota requests.
+  const platformProfile = run.mock.calls[1][0];
+  expect(platformProfile.libraries).toEqual([]);
+  expect(platformProfile.files.map(f => f.path)).toEqual(["Blink.ino"]);
+  expect(JSON.stringify(platformProfile)).not.toContain("example.invalid");
   expect(report([result])).toContain("尚待獨立驗證");
   if (scenario === "normal") {
-    expect(report([{ ...result, verdict: "PASS" }])).toContain("結果為 PARTIAL。");
+    expect(report([result])).toContain("結果為 PASS。");
+    for (const count of [13, 16]) {
+      const rows = [...result.rows.slice(0, count), ...result.rows.slice(-11)].map((r, i) => ({ ...r, index: i + 1 }));
+      const historical = report([{ ...result, rows }]);
+      expect(historical).toContain("結果為 PARTIAL。");
+      expect(historical).toContain("限流第 11 次");
+    }
     expect(() => report([{ ...result, rows: result.rows.slice(0, -1) }])).toThrow("驗收結果格式錯誤");
   }
 });
 
 it("detects the Vercel OIDC variable name without needing a credential value", () => {
   expect(inspectResponse({ log: "VERCEL_OIDC_TOKEN" })).toBe("SENSITIVE_MATCH");
+});
+
+async function compileWith(run, files = input.files) {
+  const origin = "https://example.invalid";
+  const handle = createCompileHandler({ env: { VITE_TOKEN_PUBLIC_KEY: pub }, limit: async () => null, run });
+  return handle(new Request(origin + "/api/compile", { method: "POST",
+    headers: { Origin: origin, Authorization: "Bearer " + await signToken(keys.privateKey) },
+    body: JSON.stringify({ sketch: input.sketch, boardId: input.board.id, boardOptions: {}, warnings: "default", files }),
+  }));
+}
+
+it("rejects a parent directory in a library name before invoking the runner", async () => {
+  const run = vi.fn();
+  const res = await compileWith(run, [...input.files, { path: "sketch.yaml", content: "libraries:\n  - ../x (1.0.0)\n" }]);
+  expect(res.status).toBe(400);
+  expect(await res.json()).toMatchObject({ code: "INVALID_SKETCH" });
+  expect(run).not.toHaveBeenCalled();
+});
+
+const externalDiagnostics = [
+  ["/etc/passwd", "root:fixture:0:0:unit-test-record"],
+  ["/proc/self/environ", "VERCEL_OIDC_TOKEN=unit-test-placeholder"],
+  ["/etc/hostname", "unit-test-hostname"],
+  ["../etc/hostname", "unit-test-relative-hostname"],
+];
+
+it.each(externalDiagnostics)("drops synthetic compiler diagnostics from %s at the response boundary", async (file, marker) => {
+  const sketchError = { file: "Blink.ino", line: 2, column: 3, severity: "error", message: "#error PUBLIC_CONTROL" };
+  const stdout = JSON.stringify({ compiler_err: marker, error: marker, builder_result: { diagnostics: [
+    { ...sketchError, file, message: marker }, { ...sketchError, message: sketchError.message + "\n" + marker },
+  ] } });
+  const response = await compileWith(async () => ({ ...output, exitCode: 1, stdout }));
+  expect(response.status).toBe(200);
+  const raw = await response.text();
+  expect(raw).not.toContain(file);
+  expect(raw).not.toContain(marker);
+  expect(JSON.parse(raw)).toEqual({ status: "error", code: "COMPILE_ERROR", message: "草稿編譯失敗。",
+    errors: [sketchError], log: "Blink.ino:2:3: #error PUBLIC_CONTROL" });
+});
+
+it.each(externalDiagnostics)("returns only the whole-program fallback when all diagnostics point to %s", async (file, marker) => {
+  const stdout = JSON.stringify({ compiler_err: marker, builder_result: { diagnostics: [
+    { file, severity: "error", line: 1, column: 1, message: marker },
+  ] } });
+  const response = await compileWith(async () => ({ ...output, exitCode: 1, stdout }));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ status: "error", code: "COMPILE_ERROR", message: "草稿編譯失敗。", log: "",
+    errors: [{ file: "Blink.ino", line: 1, column: 1, severity: "error", message: "整份程式的問題：程式無法編譯。" }] });
 });
 
 it("inspects cross-record binary data inside base64 Intel HEX, without returning the contents", () => {
