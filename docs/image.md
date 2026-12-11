@@ -4,25 +4,18 @@
 
 ## 相容性
 
-上一組 Production 配對是舊 runner 與 1.0.1，本次候選配對是新 runner 與 1.0.2。新的映像參照會區分編譯快取。以下是需要啟動 Sandbox 時的錯配結果。
+2026-12-11，Production 已切換為新 runner 與映像 **1.0.2**，正式部署代號為 `5f7yx6kcc`。前一組是舊 runner 與映像 **1.0.1**，退回點為 `5teo0iytg`。新的映像參照會區分編譯快取。以下是需要啟動 Sandbox 時的錯配結果。
 
 | Runner | SANDBOX_IMAGE | 學生端症狀與原因 |
 | --- | --- | --- |
 | 新 | 1.0.1 | 舊映像缺少啟動程式，prepare 失敗，一般編譯也會回 503 BUSY。 |
 | 舊 | 1.0.2 | 若預設身分或掛載權限不符，新包裝腳本以 125 結束。舊 runner 將它當成學生的 COMPILE_ERROR，顯示「整份程式的問題：程式無法編譯。」並寫入 `:recent` 約 60 秒。 |
 
-**切換門檻。** 由 Leader 確認 Vercel 方案並記下目前承接正式網域的 1.0.1 部署 ID、固定 URL、完整提交 SHA 與映像參照及 digest。合併前停用 **Auto-assign Custom Production Domains**。在編輯器 **Preview** 將 `SANDBOX_IMAGE` 設為已發布的完整 1.0.2 參照，其餘編譯設定與 Production 一致。核對 `VITE_TOKEN_PUBLIC_KEY` 對應驗收私鑰、`COMPILE_RUNNER` 未設或為 `sandbox`，以及 Redis 已設完整一組 `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` 或 `KV_REST_API_URL` / `KV_REST_API_TOKEN`。[安全檢查步驟](安全檢查.md)
+**切換門檻。** 編輯器 Vercel 專案使用 Pro，未連接 GitHub，由 CLI 部署。先記下正在服務的部署代號與映像，再於 Preview 設定候選 `SANDBOX_IMAGE`，核對編譯公鑰與 Sandbox runner 設定。在受保護的固定 Preview 部署驗證 probes 第 3、5 列與一般 Blink 新編譯。1.0.2 的 Preview 已通過 probes 8/8 並產生 Blink HEX。本次 Redis 的 Secret 無法複製至 Preview，快取與限流改在 Production 驗收。[環境設定與驗收步驟](安全檢查.md)
 
-啟用 **Protection Bypass for Automation**，將專案核發的密鑰以 `VERCEL_AUTOMATION_BYPASS_SECRET` 注入驗收程序環境。工具只在有值時將其放入 `x-vercel-protection-bypass` 標頭。部署候選 runner 後，在同一固定 Preview URL 依安全檢查步驟先確認一般 Blink 產生有效 HEX、同一草稿依序取得 `X-Compile-Cache: miss` 與 `hit`，並確認 probes 第 3、5 列都 PASS。[Preview 驗收指令](安全檢查.md) · [Vercel 自動化驗收憑證](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation)
+Preview 通過後，先將 Production 的 `SANDBOX_IMAGE` 設為相同的完整映像參照，再用 CLI 部署同一提交，讓 runner 與映像一起生效。核對 Ready 狀態、正式網域所指的部署代號、提交與映像。若曾暫停 **Auto-assign Custom Production Domains**，在核對後恢復。1.0.2 的 Production 已通過快取 `miss` → `hit`、probes 8/8 與 attacks 30/30。[正式驗收結果](安全檢查.md)
 
-三項都通過後，將 **Production** 的 `SANDBOX_IMAGE` 設成與 Preview 相同的完整參照。對剛驗收的 Preview 執行 **Promote to Production**，以 Production 環境變數重建，讓 runner 與映像設定在同一次部署生效。核對 Ready 狀態、提交、映像 digest 與承接正式網域的部署 ID 後，重新開啟 **Auto-assign Custom Production Domains**。[Vercel Preview 升版](https://vercel.com/docs/deployments/promote-preview-to-production)
-
-**全站 BUSY 的回退。** 若一般 Blink 持續回 503 BUSY，且 Runtime Logs 出現檢查表中的身分、掛載或啟動失敗原因碼，停用自動指派，在營隊平台以 `ARDUINO_ENABLED=false` 重新部署暫停公告。Leader 依確認的方案回退。[原因碼與檢查表](安全檢查.md)
-
-- **Pro** 在 **Instant Rollback** 選取記錄的 1.0.1 Production 部署 ID，重用舊 runner 與當時的映像設定。下次建置前核對專案的 Production 映像設定。[Vercel Instant Rollback](https://vercel.com/docs/instant-rollback)
-- **Hobby** 先將 Production 的 `SANDBOX_IMAGE` 改回記錄的完整 1.0.1 參照，再 **Promote to Production** 記錄的 1.0.1 提交之 Preview。已升版的 Production 部署不能再次 Promote，若無可用 Preview，就用記錄的完整 SHA 建立 Preview 再 Promote。Hobby 的 Instant Rollback 只提供前一個曾承接正式網域的部署，從未承接該網域的 Staged 建置不具回退資格。[Vercel 部署狀態](https://vercel.com/docs/deployments/promoting-a-deployment) · [回退資格](https://vercel.com/docs/instant-rollback)
-
-回退後核對正式網域、提交及 1.0.1 映像並維持自動指派關閉。1.0.1 曾可讀受保護標頭。待安全配對重新通過 Preview 驗收並核對升版後的 Production 部署，才恢復自動指派並重新開放教室。
+**全站 BUSY 的回退。** 若一般 Blink 持續回 503 BUSY，且 Runtime Logs 出現身分、掛載或啟動失敗原因碼，暫停自動指派並在營隊平台以 `ARDUINO_ENABLED=false` 重新部署暫停公告。於編輯器 Pro 專案選 **Instant Rollback**，核對並選取 1.0.1 部署 `5teo0iytg`，讓舊 runner 與該次部署的映像設定一併恢復。核對正式網域、提交及映像，並在下次建置前核對 Production 的 `SANDBOX_IMAGE`。1.0.1 已知可讀受保護標頭，待安全配對重新驗收並核對 Production 後，才恢復自動指派並開放教室。[原因碼與檢查表](安全檢查.md) · [Vercel Instant Rollback](https://vercel.com/docs/instant-rollback)
 
 ## 升版與發布
 
