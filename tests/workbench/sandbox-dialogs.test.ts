@@ -10,7 +10,11 @@ class DialogElement extends TestElement {
   open = false;
   required = false;
   onclose?: () => void;
-  close() { this.open = false; this.onclose?.(); }
+  close() {
+    if (!this.open) return;
+    this.open = false;
+    queueMicrotask(() => this.onclose?.());
+  }
   showModal() { this.open = true; }
   remove = vi.fn();
   focus = vi.fn();
@@ -27,6 +31,7 @@ function sandboxDocument() {
   } });
   return {
     byTag: (tag: string) => nodes.find(node => node.tag === tag)!,
+    field: (key: string) => nodes.find(node => node.dataset.accessible === key)!,
     button: (key: string) => nodes.find(node => node.tag === "button" && node.dataset.label === key)!,
     alert: () => nodes.find(node => node.attributes.get("role") === "alert")!,
   };
@@ -45,11 +50,48 @@ it.each(["click", "Enter"])("chooses Leonardo via %s without a submit event", as
   expect(select.focus).toHaveBeenCalledOnce();
   expect(accept).toHaveProperty("type", "button");
   select.value = "leonardo";
-  expect(select.dispatchEvent(enter(true))).toBe(true);
-  expect(dom.byTag("dialog").open).toBe(true);
   if (via === "click") accept.dispatchEvent(new Event("click"));
   else expect(select.dispatchEvent(enter())).toBe(false);
   await expect(result).resolves.toBe("leonardo");
+});
+
+it.each(["abort", "Esc"])("returns null when the open picker is dismissed by %s", async reason => {
+  const dom = sandboxDocument();
+  const controller = new AbortController();
+  const result = chooseInDialog(document.createElement("main"), "cmd.board", "serial.confirmBoard", controller.signal,
+    [{ id: "leonardo", name: "Leonardo" }]);
+  dom.byTag("select").value = "leonardo";
+  const dialog = dom.byTag("dialog");
+  expect(dialog.open).toBe(true);
+  if (reason === "abort") controller.abort();
+  else {
+    // Esc requests cancellation. The browser closes the dialog unless a listener prevents it.
+    if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+  }
+  expect(dialog.open).toBe(false);
+  await expect(result).resolves.toBeNull();
+  expect(dialog.remove).toHaveBeenCalledOnce();
+});
+
+it("keeps the picker pending during IME Enter and resolves once on two confirm clicks", async () => {
+  const dom = sandboxDocument();
+  const result = chooseInDialog(document.createElement("main"), "cmd.board", "serial.confirmBoard", new AbortController().signal,
+    [{ id: "leonardo", name: "Leonardo" }]);
+  const settled = vi.fn();
+  const observed = result.then(settled);
+  const dialog = dom.byTag("dialog");
+  const select = dom.byTag("select");
+  select.value = "leonardo";
+  expect(select.dispatchEvent(enter(true))).toBe(true);
+  await Promise.resolve();
+  expect(settled).not.toHaveBeenCalled();
+  expect(dialog.open).toBe(true);
+  const accept = dom.button("form.apply");
+  accept.dispatchEvent(new Event("click"));
+  accept.dispatchEvent(new Event("click"));
+  await observed;
+  expect(settled).toHaveBeenCalledExactlyOnceWith("leonardo");
+  expect(dialog.remove).toHaveBeenCalledOnce();
 });
 
 it.each([["form.cancel", null], ["form.apply", "ok"]] as const)("handles %s in the picker without choices", async (key, expected) => {
@@ -75,7 +117,8 @@ it.each(["add", "rename"] as const)("validates %s and retries on click or Enter 
   accept.dispatchEvent(new Event("click"));
   expect(apply).not.toHaveBeenCalled();
   input.value = "used.h";
-  input.dispatchEvent(enter(true));
+  expect(input.dispatchEvent(enter(true))).toBe(true);
+  expect(dialogs.dialog.open).toBe(true);
   expect(apply).not.toHaveBeenCalled();
   accept.dispatchEvent(new Event("click"));
   expect(dom.alert().textContent).toBe("duplicate name");
@@ -83,6 +126,19 @@ it.each(["add", "rename"] as const)("validates %s and retries on click or Enter 
   input.value = "new.h";
   expect(input.dispatchEvent(enter())).toBe(false);
   expect(apply.mock.calls).toEqual([["used.h"], ["new.h"]]);
+  expect(dialogs.dialog.open).toBe(false);
+});
+
+it("applies a valid filename only once on two consecutive confirm clicks", () => {
+  const dom = sandboxDocument();
+  const dialogs = createDialogs(createSettings());
+  const apply = vi.fn();
+  dialogs.file("add", "", apply);
+  dom.byTag("input").value = "pins.h";
+  const accept = dom.button("form.apply");
+  accept.dispatchEvent(new Event("click"));
+  accept.dispatchEvent(new Event("click"));
+  expect(apply).toHaveBeenCalledExactlyOnceWith("pins.h");
   expect(dialogs.dialog.open).toBe(false);
 });
 
@@ -98,14 +154,16 @@ it.each(["sketch.remove", "form.cancel"])("handles %s for file removal with init
   expect(dialogs.dialog.open).toBe(false);
 });
 
-it("searches with Enter and Shift+Enter after IME composition ends", () => {
-  sandboxDocument();
+it.each(["cmd.find", "search.replacement"])("searches with Enter and Shift+Enter in %s after IME composition ends", field => {
+  const dom = sandboxDocument();
   const find = vi.fn(() => true);
-  const search = createSearch(find, vi.fn(), vi.fn());
-  search.open(false, "目標");
+  const replace = vi.fn(() => true);
+  const search = createSearch(find, replace, vi.fn());
+  search.open(true, "目標");
+  dom.field("search.replacement").value = "取代文字";
   function keydown(isComposing: boolean, shiftKey = false) {
     const event = Object.assign(enter(isComposing), { shiftKey });
-    Object.defineProperty(event, "target", { value: search.node.children[0] });
+    Object.defineProperty(event, "target", { value: dom.field(field) });
     search.node.onkeydown!(event as KeyboardEvent);
     return event.defaultPrevented;
   }
@@ -114,4 +172,5 @@ it("searches with Enter and Shift+Enter after IME composition ends", () => {
   expect(keydown(false)).toBe(true);
   expect(keydown(false, true)).toBe(true);
   expect(find.mock.calls).toEqual([["目標", false], ["目標", true]]);
+  expect(replace).not.toHaveBeenCalled();
 });

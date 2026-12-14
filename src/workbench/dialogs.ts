@@ -99,6 +99,7 @@ export function createDialogs(settings: SettingsStore) {
       errorMessage.setAttribute("role", "alert");
       content.append(errorMessage, footer);
       function confirm() {
+        if (!dialog.open || content.parentElement === null) return;
         if (action !== "remove" && !input.reportValidity()) return;
         const message = apply(input.value);
         if (message) errorMessage.textContent = message;
