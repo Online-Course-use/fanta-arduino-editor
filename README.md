@@ -2,6 +2,8 @@
 
 這是營隊學習平台 Arduino 教室使用的程式碼編輯器。M0 骨架提供 TypeScript、Vite、編譯 API 共用契約、草稿輸入檢查與 Arduino Uno R3 設定。
 
+目前支援 Arduino Uno R3 與 Leonardo。擴充板子時，請參閱[新增開發板檢查清單](docs/新增開發板.md)。
+
 ## 本機開發
 
 使用 Node.js 24 與 npm。在倉庫根目錄執行以下指令。

@@ -4,9 +4,9 @@
 
 ## 相容性
 
-**1.0.3 待發布。** 同一映像支援 Uno R3 與 Leonardo，建置時用兩塊板子的 FQBN 各編一次 Blink，保留各自的 `core.a`。新增 Keyboard 1.0.7 與 Mouse 1.0.1，兩者只支援 Leonardo。映像維持 1.0.2 的啟動介面、編譯身分與目錄，沿用現行 Sandbox runner。[Arduino AVR 1.8.8 板子資料](https://github.com/arduino/ArduinoCore-avr/blob/1.8.8/boards.txt) · [Keyboard](https://github.com/arduino-libraries/Keyboard/releases/tag/1.0.7) · [Mouse](https://github.com/arduino-libraries/Mouse/releases/tag/1.0.1)
+**1.0.3 已於 2026-12-14 上線。** 同一映像支援 Uno R3 與 Leonardo，建置時用兩塊板子的 FQBN 各編一次 Blink，保留各自的 `core.a`。新增 Keyboard 1.0.7 與 Mouse 1.0.1，兩者只支援 Leonardo。映像維持 1.0.2 的啟動介面、編譯身分與目錄，沿用現行 Sandbox runner。[Arduino AVR 1.8.8 板子資料](https://github.com/arduino/ArduinoCore-avr/blob/1.8.8/boards.txt) · [Keyboard](https://github.com/arduino-libraries/Keyboard/releases/tag/1.0.7) · [Mouse](https://github.com/arduino-libraries/Mouse/releases/tag/1.0.1)
 
-2026-12-11，Production 已切換為新 runner 與映像 **1.0.2**，正式部署代號為 `5f7yx6kcc`。前一組是舊 runner 與映像 **1.0.1**，退回點為 `5teo0iytg`。不同映像參照各自使用獨立的編譯快取。
+Production 先以 `cy1u7yxtx`（`26501e8`）切換 1.0.3，cache-preflight PASS（`miss` → `hit`）。目前正式部署 **`o4rt2ewlv`**（PR #6，`e1429f0`）沿用 1.0.3，修正平台 iframe 的表單操作。PR #7（`019fe07`）修正 probes 工具後，在 Production 重跑 9/9 PASS。不同映像參照各自使用獨立的編譯快取。[逐列驗收結果](安全檢查.md)
 
 | 編輯器程式／runner | SANDBOX_IMAGE | 學生端症狀與原因 |
 | --- | --- | --- |
@@ -15,11 +15,16 @@
 | L1 程式 | 1.0.2 | Uno 正常。Leonardo 核心未預熱，首次編譯較慢，可能逾時。函式庫白名單會放行 Keyboard 與 Mouse，但草稿引入其中任一標頭時，舊映像會因找不到標頭而回 `COMPILE_ERROR`。 |
 | L1 前的正式程式 | 1.0.3 | Uno 正常。舊程式的板子清單只有 Uno，Leonardo 請求會在啟動 Sandbox 前回 `400 UNKNOWN_BOARD`。 |
 
-**切換門檻。** 編輯器 Vercel 專案使用 Pro，未連接 GitHub，由 CLI 部署。先記下正在服務的部署代號與映像，再於 Preview 設定候選 `SANDBOX_IMAGE`，核對編譯公鑰與 Sandbox runner 設定。升至 1.0.3 前，須在同一個受保護的 Preview 確認第 3、5 列通過、一般 Uno Blink 新編譯成功，並取得 probes 第 9 列 `PASS LEONARDO_BLINK_OK`。1.0.2 的 Preview 已通過 probes 8/8 並產生 Blink HEX。本次 Redis 的 Secret 無法複製至 Preview，快取與限流改在 Production 驗收。[環境設定與驗收步驟](安全檢查.md)
+**切換門檻。** 編輯器 Vercel 專案使用 Pro，未連接 GitHub，由 CLI 部署。先記下正在服務的部署代號與映像，再於 Preview 設定候選 `SANDBOX_IMAGE`，核對編譯公鑰與 Sandbox runner 設定。1.0.3 的門檻是同一個受保護的 Preview 第 3、5 列通過、一般 Uno Blink 新編譯成功，並取得 probes 第 9 列 `PASS LEONARDO_BLINK_OK`。1.0.2 的 Preview 已通過 probes 8/8 並產生 Blink HEX。當時 Redis 的 Secret 無法複製至 Preview，快取與限流改在 Production 驗收。[環境設定與驗收步驟](安全檢查.md)
 
 Preview 通過後，先將 Production 的 `SANDBOX_IMAGE` 設為相同的完整映像參照，再在乾淨的 checkout（`git status` 沒有變更，HEAD 為驗過的提交）用 CLI 部署同一提交，讓 L1 程式與 1.0.3 映像在同一次部署生效。核對 Ready 狀態、正式網域所指的部署代號、提交與映像。若曾暫停 **Auto-assign Custom Production Domains**，在核對後恢復。1.0.2 的 Production 已通過快取 `miss` → `hit`、probes 8/8 與 attacks 30/30。[正式驗收結果](安全檢查.md)
 
-**全站 BUSY 的回退。** 若一般 Blink 持續回 503 BUSY，且 Runtime Logs 出現身分、掛載或啟動失敗原因碼，暫停自動指派並在營隊平台以 `ARDUINO_ENABLED=false` 重新部署暫停公告。在 **Instant Rollback** 選取升版前記錄的正式部署。從 1.0.3 退回時，選 L1 前的程式與 1.0.2 映像的配對，讓程式與映像一起退回。核對正式網域、提交及映像，並在下次建置前將 Production 的 `SANDBOX_IMAGE` 對齊退回版本。若從 1.0.2 退到 1.0.1，已記錄的部署為 `5teo0iytg`。1.0.1 已知可讀受保護標頭，待安全配對重新驗收並核對 Production 後，才恢復自動指派並開放教室。[原因碼與檢查表](安全檢查.md) · [Vercel Instant Rollback](https://vercel.com/docs/instant-rollback)
+**Production 回退。** 若一般 Blink 持續回 503 BUSY，且 Runtime Logs 出現身分、掛載或啟動失敗原因碼，暫停自動指派並在營隊平台以 `ARDUINO_ENABLED=false` 重新部署暫停公告。在 **Instant Rollback** 依原因選取部署。
+
+- 僅 `o4rt2ewlv` 本身出問題時，選 `cy1u7yxtx`（同映像 1.0.3）。這會帶回正式平台 iframe 的表單問題，影響選板確認、檔案操作及序列埠送出。
+- 映像 1.0.3 出問題時，選 `5f7yx6kcc`（L1 前程式＋1.0.2）。Uno R3 可用，學生會失去 Leonardo 支援。
+
+核對正式網域、提交及映像，在下次建置前將 Production 的 `SANDBOX_IMAGE` 對齊退回版本。安全配對重新驗收並核對 Production 後，再恢復自動指派並開放教室。[原因碼與檢查表](安全檢查.md) · [Vercel Instant Rollback](https://vercel.com/docs/instant-rollback)
 
 ## 升版與發布
 
