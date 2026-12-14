@@ -3,7 +3,7 @@ import { t } from "../i18n/index.js";
 
 export function createSearch(find: (query: string, backward: boolean) => boolean,
   replace: (query: string, replacement: string) => boolean, focusEditor: () => void) {
-  const node = element("form", "search-bar");
+  const node = element("div", "search-bar");
   node.setAttribute("role", "search");
   node.hidden = true;
   const query = element("input");
@@ -31,10 +31,10 @@ export function createSearch(find: (query: string, backward: boolean) => boolean
   node.append(query, button("search.previous", () => step(true), "chevron-up"),
     button("search.next", () => step(false), "chevron-down"), replacement, apply, status,
     button("view.close", close, "close"));
-  node.onsubmit = e => { e.preventDefault(); step(false); };
   node.onkeydown = e => {
+    if (e.isComposing) return;
     if (e.key === "Escape") { e.preventDefault(); close(); }
-    if (e.key === "Enter" && e.target === query) { e.preventDefault(); step(e.shiftKey); }
+    if (e.key === "Enter" && (e.target === query || e.target === replacement)) { e.preventDefault(); step(e.shiftKey); }
   };
   query.oninput = () => { missed = false; refresh(); };
   function setReplace(show: boolean) { replacement.hidden = apply.hidden = !show; }

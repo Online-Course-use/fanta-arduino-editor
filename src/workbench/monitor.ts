@@ -193,16 +193,13 @@ export function createMonitorPanel(session: MonitorSession, rates: readonly numb
   };
   const clearLog = button("serial.clear", () => { buffer.clear(); schedule(); });
   controls.append(toggleButton, baud, scroll.group, time.group, clearLog, status);
-  const form = element("form", "monitor-send");
+  const sendControls = element("div", "monitor-send");
   const input = element("input");
   accessible(input, "serial.input");
-  const send = element("button");
-  send.type = "submit";
-  label(send, "serial.send");
-  form.append(input, ending, send);
+  const send = button("serial.send", sendText);
+  sendControls.append(input, ending, send);
   let sending = false;
-  form.onsubmit = async event => {
-    event.preventDefault();
+  async function sendText() {
     if (sending || state !== "running") return;
     const text = input.value;
     sending = true;
@@ -212,7 +209,14 @@ export function createMonitorPanel(session: MonitorSession, rates: readonly numb
       if (input.value === text) input.value = "";
     } catch (error) { report(error); }
     finally { sending = false; refresh(); }
-  };
+  }
+  function sendOnEnter(event: KeyboardEvent) {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    void sendText();
+  }
+  input.addEventListener("keydown", sendOnEnter);
+  ending.addEventListener("keydown", sendOnEnter);
   function refresh() {
     const prefix = view === "plotter" ? "plot" : "serial";
     label(toggleButton, `${prefix}.${state === "running" || state === "paused" ? "stop" : "start"}`);
@@ -231,7 +235,7 @@ export function createMonitorPanel(session: MonitorSession, rates: readonly numb
     refresh();
   });
   const offLocale = onLocaleChange(refresh);
-  panel.append(controls, log, form);
+  panel.append(controls, log, sendControls);
   refresh();
   function open() { if (state === "stopped" || state === "error") void toggle(); }
   function setView(next: typeof view) {
@@ -247,7 +251,7 @@ export function createMonitorPanel(session: MonitorSession, rates: readonly numb
     }
     plot?.setVisible(plotting);
     refresh();
-    for (const node of [scroll.group, time.group, clearLog, log, form]) node.hidden = plotting;
+    for (const node of [scroll.group, time.group, clearLog, log, sendControls]) node.hidden = plotting;
     if (view === "monitor") schedule();
     else if (frame !== undefined) { cancelAnimationFrame(frame); frame = undefined; }
   }

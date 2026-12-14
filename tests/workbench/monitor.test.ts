@@ -79,7 +79,7 @@ it("batches received data into one frame, sends the chosen ending, and disables 
   const input = controls.find(c => c.dataset.accessible === "serial.input")!;
   const ending = controls.find(c => c.dataset.accessible === "serial.ending")!;
   const baud = controls.find(c => c.dataset.accessible === "serial.baud")!;
-  const form = panel.panel.children[2] as HTMLFormElement;
+  const send = controls.find(c => c.dataset.label === "serial.send")!;
   const log = panel.panel.children[1];
   panel.open();
   expect(start).toHaveBeenCalledWith(9600);
@@ -104,9 +104,27 @@ it("batches received data into one frame, sends the chosen ending, and disables 
   expect(log.children[0]).toBe(partial);
   input.value = "hello";
   ending.value = "nlcr";
-  await form.onsubmit!.call(form, new Event("submit") as SubmitEvent);
-  expect(session.send).toHaveBeenCalledWith("hello", "nlcr");
+  expect(send).toHaveProperty("type", "button");
+  send.dispatchEvent(new Event("click"));
+  expect(session.send).toHaveBeenCalledExactlyOnceWith("hello", "nlcr");
+  await Promise.resolve();
+  expect(input.value).toBe("");
+  for (const control of [input, ending]) {
+    input.value = "下一行";
+    ending.value = "cr";
+    session.send.mockClear();
+    const enter = (isComposing: boolean) => Object.assign(new Event("keydown", { cancelable: true }), { key: "Enter", isComposing });
+    expect(control.dispatchEvent(enter(true))).toBe(true);
+    expect(session.send).not.toHaveBeenCalled();
+    expect(control.dispatchEvent(enter(false))).toBe(false);
+    send.dispatchEvent(new Event("click"));
+    expect(session.send).toHaveBeenCalledExactlyOnceWith("下一行", "cr");
+    await Promise.resolve();
+    expect(input.value).toBe("");
+  }
   state("paused");
+  send.dispatchEvent(new Event("click"));
+  expect(session.send).toHaveBeenCalledTimes(1);
   expect(input.disabled).toBe(true);
   expect(baud.disabled).toBe(true);
   expect(controls.some(c => c.textContent.includes("暫停"))).toBe(true);
