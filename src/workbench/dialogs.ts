@@ -80,7 +80,7 @@ export function createDialogs(settings: SettingsStore) {
       open("cmd.board", name, current, button("cmd.choosePort", () => { dialog.close(); choose(); }));
     },
     file(action: "add" | "rename" | "remove", path: string, apply: (value: string) => string | undefined) {
-      const form = element("form");
+      const content = element("div");
       const input = element("input");
       input.value = action === "rename" ? path : "";
       input.required = true;
@@ -88,24 +88,28 @@ export function createDialogs(settings: SettingsStore) {
       if (action === "remove") {
         const question = element("p");
         question.textContent = t("sketch.confirmRemove", { path });
-        form.append(question);
-      } else form.append(field("sketch.filename", input));
+        content.append(question);
+      } else content.append(field("sketch.filename", input));
       const footer = element("footer");
-      const accept = element("button", "primary");
-      accept.type = "submit";
-      label(accept, action === "remove" ? "sketch.remove" : "form.apply");
+      const accept = button(action === "remove" ? "sketch.remove" : "form.apply", confirm);
+      accept.className = "primary";
       const cancel = button("form.cancel", () => dialog.close());
       footer.append(cancel, accept);
       const errorMessage = element("p", "form-error");
       errorMessage.setAttribute("role", "alert");
-      form.append(errorMessage, footer);
-      form.onsubmit = event => {
-        event.preventDefault();
+      content.append(errorMessage, footer);
+      function confirm() {
+        if (action !== "remove" && !input.reportValidity()) return;
         const message = apply(input.value);
         if (message) errorMessage.textContent = message;
         else dialog.close();
-      };
-      open(`sketch.${action}`, form);
+      }
+      input.addEventListener("keydown", event => {
+        if (event.key !== "Enter" || event.isComposing) return;
+        event.preventDefault();
+        confirm();
+      });
+      open(`sketch.${action}`, content);
       if (action === "remove") cancel.focus();
       else { input.focus(); input.select(); }
     },

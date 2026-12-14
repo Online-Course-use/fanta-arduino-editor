@@ -12,8 +12,7 @@ export function chooseInDialog(root: HTMLElement, title: MessageKey, prompt: Mes
   const header = element("header");
   header.append(label(element("h2"), title));
   const body = element("div", "dialog-body");
-  const form = element("form");
-  form.method = "dialog";
+  const content = element("div");
   const field = element("label", "setting-row");
   field.append(label(element("span"), prompt));
   const select = element("select");
@@ -34,12 +33,12 @@ export function chooseInDialog(root: HTMLElement, title: MessageKey, prompt: Mes
   if (choices) field.append(select);
   const footer = element("footer");
   const accept = element("button", "primary");
-  accept.type = "submit";
+  accept.type = "button";
   label(accept, "form.apply");
   const cancel = button("form.cancel", () => dialog.close());
   footer.append(cancel, accept);
-  form.append(field, footer);
-  body.append(form);
+  content.append(field, footer);
+  body.append(content);
   dialog.append(header, body);
   root.append(dialog);
   return new Promise(resolve => {
@@ -51,11 +50,16 @@ export function chooseInDialog(root: HTMLElement, title: MessageKey, prompt: Mes
       dialog.remove();
       resolve(signal.aborted ? null : result);
     };
-    form.onsubmit = event => {
-      event.preventDefault();
+    function confirm() {
       result = choices ? select.value : "ok";
       dialog.close();
-    };
+    }
+    accept.addEventListener("click", confirm);
+    select.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      confirm();
+    });
     dialog.showModal();
     (choices ? select : cancel).focus();
   });
