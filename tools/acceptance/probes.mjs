@@ -151,9 +151,11 @@ export async function probes({ args = process.argv.slice(2), env = process.env, 
     return { ...program, sketch: name, files: [{ path: name + ".ino", content: directives + "\n" + program.files[0].content }] };
   }
   const baseline = withHeader("#include <FantaPublicFixture.h>\n#if FANTA_IMAGE_POLICY_REVISION != 1\n#error Wrong image fixture\n#endif");
-  const profile = { ...baseline, files: [...baseline.files, {
-    path: "sketch.yaml", content: "default_profile: local\nprofiles:\n  local:\n    fqbn: arduino:avr:mega\n",
-  }] };
+  const [baselineIno] = baseline.files;
+  const profile = { ...baseline, files: [
+    { ...baselineIno, content: baselineIno.content + "\n// profile probe\n" },
+    { path: "sketch.yaml", content: "default_profile: local\nprofiles:\n  local:\n    fqbn: arduino:avr:mega\n" },
+  ] };
   async function observe(body, expected) {
     try {
       const bearer = await signToken(key);
