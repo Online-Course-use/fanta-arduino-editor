@@ -62,7 +62,8 @@ export function chooseInDialog(root: HTMLElement, title: MessageKey, prompt: Mes
 }
 
 export function promptBootloader({ board, signal, deadline, choose }: BootloaderRequest) {
-  if (signal.aborted) return;
+  const root = document.getElementById("app");
+  if (signal.aborted || !root) return;
   const dialog = element("dialog", "workbench-dialog");
   dialog.setAttribute("aria-label", uploadMessages.bootTitle);
   const header = element("header");
@@ -82,7 +83,7 @@ export function promptBootloader({ board, signal, deadline, choose }: Bootloader
   };
   body.append(description, clock, pick);
   dialog.append(header, body);
-  document.body.append(dialog);
+  root.append(dialog);
   const tick = () => { clock.textContent = uploadMessages.countdown(Math.max(0, Math.ceil((deadline - performance.now()) / 1000))); };
   tick();
   const timer = setInterval(tick, 250);
