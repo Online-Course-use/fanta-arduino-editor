@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { expect, it, vi } from "vitest";
+import { fingerprint } from "../../compiler/compile-cache.js";
 import { parseCompileOutput } from "../../compiler/parse-output.js";
 import { input, paths } from "../compiler/fixtures.js";
 import { probes } from "../../tools/acceptance/probes.mjs";
@@ -68,8 +69,11 @@ it("classifies the image fixtures and the public AVR header diagnostics separate
   expect(second.headers.Origin).toBe(env.ACCEPTANCE_ORIGIN);
   const control = JSON.parse(first.body).files;
   const profile = JSON.parse(second.body).files;
-  expect(profile[0]).toEqual(control[0]);
-  expect(profile[1].content).toContain("default_profile: local");
+  expect(profile[0]).toEqual({ ...control[0], content: control[0].content + "\n// profile probe\n" });
+  const sourceKey = file => fingerprint("test-image", { ...input, files: [file] }, {});
+  expect(sourceKey(profile[0])).not.toBe(sourceKey(control[0]));
+  expect(profile[1]).toEqual({ path: "sketch.yaml",
+    content: "default_profile: local\nprofiles:\n  local:\n    fqbn: arduino:avr:mega\n" });
   const sources = fetcher.mock.calls.map(([, init]) => JSON.parse(init.body).files[0].content);
   expect(sources[2].split("\n")[0]).toBe("#include <FantaPrivateFixture.h>");
   expect(sources[3]).toContain("#include <FantaOfflineFixture.h>");
@@ -214,6 +218,14 @@ it("fails when only the profiled sketch is rejected", async () => {
 it("fails the profile comparison if decoded firmware changes", async () => {
   const result = await probes({ args, env, fetcher: server(success(), success("changed")) });
   expect(result).toMatchObject({ profile: "FAIL", verdict: "FAIL" });
+});
+
+it("keeps matching profile firmware inconclusive when the response reports a cache hit", async () => {
+  const hit = Response.json(success(), { headers: { ...freshHeaders, "X-Compile-Cache": "hit" } });
+  const fetcher = server(success(), hit, denial, success(), permission, stdint, setbaud, fallback, leonardo);
+  const result = await probes({ args, env, fetcher });
+  expect(result.rows[1]).toEqual({ verdict: "INCONCLUSIVE", code: "CACHE_HIT" });
+  expect(result.profile).toBe("INCONCLUSIVE");
 });
 
 it.each([[[], env.ACCEPTANCE_ORIGIN], [args, undefined], [args, "http://example.invalid"],
