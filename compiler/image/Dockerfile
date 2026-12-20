@@ -1,7 +1,7 @@
 FROM --platform=linux/amd64 docker.io/library/buildpack-deps:bookworm-curl@sha256:d1f028369772013fe9aa1634329843d4ad1a6f22ab0b265f752cea293bbaedae
 
 ARG TARGETARCH
-LABEL org.opencontainers.image.version="1.0.3"
+LABEL org.opencontainers.image.version="1.1.0"
 ENV ARDUINO_CLI_VERSION=1.5.1 \
     ARDUINO_CLI_SHA256=28a8e119c498a25607821c36cb2dc49e8463941b261a0d99091baa7bc692dd2b \
     ARDUINO_AVR_VERSION=1.8.8 \

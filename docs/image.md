@@ -4,6 +4,8 @@
 
 ## 相容性
 
+**1.1.0 待發布，尚未上線，現行上線版本仍是 1.0.3。** 預裝函式庫新增 Adafruit BusIO 1.17.4、Adafruit GFX Library 2.0.1、MCUFRIEND_kbv 3.0.0-Release，Uno R3 與 Leonardo 都已用 arduino-cli 實編通過。順序：先發布並核准 1.1.0 映像、把 `SANDBOX_IMAGE` 切到新映像，再部署含新清單的編輯器；順序相反時，學生安裝這三個套件後會因舊映像缺少標頭而編譯失敗。
+
 **1.0.3 已於 2026-12-14 上線。** 同一映像支援 Uno R3 與 Leonardo，建置時用兩塊板子的 FQBN 各編一次 Blink，保留各自的 `core.a`。新增 Keyboard 1.0.7 與 Mouse 1.0.1，兩者只支援 Leonardo。映像維持 1.0.2 的啟動介面、編譯身分與目錄，沿用現行 Sandbox runner。[Arduino AVR 1.8.8 板子資料](https://github.com/arduino/ArduinoCore-avr/blob/1.8.8/boards.txt) · [Keyboard](https://github.com/arduino-libraries/Keyboard/releases/tag/1.0.7) · [Mouse](https://github.com/arduino-libraries/Mouse/releases/tag/1.0.1)
 
 Production 先以 `cy1u7yxtx`（`26501e8`）切換 1.0.3，cache-preflight PASS（`miss` → `hit`）。目前正式部署 **`o4rt2ewlv`**（PR #6，`e1429f0`）沿用 1.0.3，修正平台 iframe 的表單操作。PR #7（`019fe07`）修正 probes 工具後，在 Production 重跑 9/9 PASS。不同映像參照各自使用獨立的編譯快取。[逐列驗收結果](安全檢查.md)

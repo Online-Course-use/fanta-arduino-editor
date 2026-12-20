@@ -10,3 +10,6 @@ NewPing|1.9.7|NewPing.h
 IRremote|4.7.1|IRremote.hpp
 Keyboard|1.0.7|Keyboard.h
 Mouse|1.0.1|Mouse.h
+Adafruit BusIO|1.17.4|Adafruit_I2CDevice.h
+Adafruit GFX Library|2.0.1|Adafruit_GFX.h
+MCUFRIEND_kbv|3.0.0-Release|MCUFRIEND_kbv.h

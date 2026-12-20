@@ -45,7 +45,7 @@ it("searches descriptions, installs dependencies, protects built-ins and shows u
   const named = (name: string) => cards().find(card => card.children[0].textContent === name)!;
   const action = (name: string) => Array.from(named(name).children).at(-1) as HTMLButtonElement;
   const input = search as HTMLInputElement;
-  expect(cards()).toHaveLength(17);
+  expect(cards()).toHaveLength(20);
   expect(named("Old Display (0.4)").children[1].textContent).toBe("此環境未提供");
   expect(named("Wire").children.length).toBe(4);
   expect(named("Wire").children[1].textContent).toContain("內建");

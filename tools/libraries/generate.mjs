@@ -20,6 +20,8 @@ for (const arg of values.zh) {
   if (split < 1) throw Error("Expected --zh 'Library name=繁中說明'");
   translations.set(arg.slice(0, split), arg.slice(split + 1).trim());
 }
+// Dependencies the official index omits although the library headers include them directly.
+const extraDependencies = { MCUFRIEND_kbv: ["Adafruit GFX Library"] };
 const manifest = readFileSync(new URL("compiler/image/libraries.txt", root), "utf8");
 const catalog = manifest.trimEnd().split(/\r?\n/).map(row => {
   const fields = row.split("|");
@@ -32,7 +34,7 @@ const catalog = manifest.trimEnd().split(/\r?\n/).map(row => {
   const zh = translations.get(name);
   if (!zh) throw Error("Supply --zh '" + name + "=繁中說明'");
   return { name, version, header, description: { en: release.sentence.trim(), "zh-TW": zh },
-    dependencies: (release.dependencies ?? []).map(dep => dep.name),
+    dependencies: [...new Set([...(release.dependencies ?? []).map(dep => dep.name), ...(extraDependencies[name] ?? [])])],
     ...(boardRestrictions.has(name) ? { boards: boardRestrictions.get(name) } : {}) };
 });
 const names = new Set(catalog.map(lib => lib.name));

@@ -126,5 +126,39 @@
     "boards": [
       "leonardo"
     ]
+  },
+  {
+    "name": "Adafruit BusIO",
+    "version": "1.17.4",
+    "header": "Adafruit_I2CDevice.h",
+    "description": {
+      "en": "This is a library for abstracting away UART, I2C and SPI interfacing",
+      "zh-TW": "底層的 I2C、SPI 輔助工具，其他顯示與感測器函式庫會用到。"
+    },
+    "dependencies": []
+  },
+  {
+    "name": "Adafruit GFX Library",
+    "version": "2.0.1",
+    "header": "Adafruit_GFX.h",
+    "description": {
+      "en": "Adafruit GFX graphics core library, this is the 'core' class that all our other graphics libraries derive from.",
+      "zh-TW": "畫線、畫圖形和顯示文字的繪圖核心。"
+    },
+    "dependencies": [
+      "Adafruit BusIO"
+    ]
+  },
+  {
+    "name": "MCUFRIEND_kbv",
+    "version": "3.0.0-Release",
+    "header": "MCUFRIEND_kbv.h",
+    "description": {
+      "en": "TFT Library for 2.4, 2.8, 3.5, 3.6, 3.95 inch mcufriend UNO Shields",
+      "zh-TW": "驅動 Uno 擴充型 TFT 彩色螢幕。"
+    },
+    "dependencies": [
+      "Adafruit GFX Library"
+    ]
   }
 ]
