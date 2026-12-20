@@ -104,3 +104,16 @@ it("updates YAML and source in one revision and preserves the snapshot on a reje
   expect(() => store.updateFiles([])).toThrow();
   expect(store.get().files).toEqual(next);
 });
+
+it("accepts the upstream 3.0.0-Release version and pins MCUFRIEND_kbv with its GFX and BusIO dependencies", () => {
+  const tft = findLibrary("MCUFRIEND_kbv")!;
+  expect(tft.version).toBe("3.0.0-Release");
+  const files = editLibrary([main], main.path, tft, true, false);
+  expect(parseSketchLibraries(files[1].content)).toEqual([
+    { name: "Adafruit BusIO", version: "1.17.4" },
+    { name: "Adafruit GFX Library", version: "2.0.1" },
+    { name: "MCUFRIEND_kbv", version: "3.0.0-Release" },
+  ]);
+  const yaml = "profiles:\n  uno:\n    fqbn: arduino:avr:uno\n    libraries:\n      - MCUFRIEND_kbv (3.0.0-Release)\n";
+  expect(parseSketchLibraries(yaml)).toEqual([{ name: "MCUFRIEND_kbv", version: "3.0.0-Release" }]);
+});

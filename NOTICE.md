@@ -8,6 +8,14 @@
 
 STK500v1 上傳與序列埠程式的移植來源為 [camp-scratch-editor 的營隊 Arduino 擴展](https://github.com/Online-Course-use/camp-scratch-editor/tree/main/packages/scratch-vm/src/extensions/scratch3_camparduino) 中的 `stk500.js` 與 `serial.js`。原始實作由營隊自行撰寫，依 AGPL-3.0 授權。
 
+## 預裝函式庫
+
+下列函式庫隨映像預裝，授權取自各套件封存內的授權檔。
+
+- Adafruit BusIO 1.17.4：[adafruit/Adafruit_BusIO](https://github.com/adafruit/Adafruit_BusIO)，Copyright (c) 2017 Adafruit Industries，MIT 授權（封存內 `LICENSE`）。
+- Adafruit GFX Library 2.0.1：[adafruit/Adafruit-GFX-Library](https://github.com/adafruit/Adafruit-GFX-Library)，Copyright (c) 2012 Adafruit Industries，BSD 授權（封存內 `license.txt`）。
+- MCUFRIEND_kbv 3.0.0-Release：作者 David Prentice，[prenticedavid/MCUFRIEND_kbv](https://github.com/prenticedavid/MCUFRIEND_kbv)。封存內 `license.txt` 合併三份授權：David Prentice 部分（Copyright (c) 2018）為 FreeBSD 授權，Adafruit GFX 部分為 BSD 授權，Arduino Print 部分為 GNU LGPL 2.1 或更新版。
+
 ## 自動格式化
 
 瀏覽器格式化器使用 `@wasm-fmt/clang-format` 23.1.6。JavaScript 包裝的著作權為 Copyright (c) 2023 wasm-fmt，採 MIT 授權。WebAssembly 內的 clang-format 來自 LLVM Project，採 Apache-2.0 WITH LLVM-exception 授權。兩者的授權文字如下。[wasm-fmt 原始碼](https://github.com/wasm-fmt/clang-format) · [LLVM 授權](https://llvm.org/LICENSE.txt)

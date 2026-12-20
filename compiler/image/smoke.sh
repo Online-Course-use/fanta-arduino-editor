@@ -182,6 +182,21 @@ INO
     SPI.h)            printf '%s\n' 'void setup() { SPI.begin(); }' 'void loop() {}' ;;
     EEPROM.h)         printf '%s\n' 'void setup() { (void)EEPROM.read(0); }' 'void loop() {}' ;;
     SoftwareSerial.h) printf '%s\n' 'SoftwareSerial port(8, 9);' 'void setup() { port.begin(9600); }' 'void loop() {}' ;;
+    Adafruit_I2CDevice.h)
+      cat <<'INO'
+Adafruit_I2CDevice device(0x3C); void setup() { device.begin(); } void loop() {}
+INO
+      ;;
+    Adafruit_GFX.h)
+      cat <<'INO'
+GFXcanvas1 canvas(16, 16); void setup() { canvas.drawLine(0, 0, 15, 15, 1); canvas.print("F"); } void loop() {}
+INO
+      ;;
+    MCUFRIEND_kbv.h)
+      cat <<'INO'
+MCUFRIEND_kbv tft; void setup() { tft.begin(tft.readID()); tft.fillScreen(0x0000); tft.setCursor(0, 0); tft.print("Fanta"); } void loop() {}
+INO
+      ;;
     *) printf 'No smoke sketch for %s\n' "$1" >&2; exit 1 ;;
   esac
 }

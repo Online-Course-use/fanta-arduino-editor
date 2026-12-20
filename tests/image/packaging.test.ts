@@ -30,7 +30,7 @@ function keysUnder(source: string, key: string): string[] {
 
 describe("Arduino AVR image", () => {
   it("ships a restricted compiler launcher and checks its effective permissions", () => {
-    expect(dockerfile).toContain('org.opencontainers.image.version="1.0.3"');
+    expect(dockerfile).toContain('org.opencontainers.image.version="1.1.0"');
     expect(dockerfile).toContain("chown root:root /etc; chmod 0755 /etc");
     expect(dockerfile).toContain("chmod 0400 /etc/fanta-image-check/FantaPrivateFixture.h");
     expect(dockerfile).toContain("chmod 0444 /etc/fanta-image-check/FantaPublicFixture.h");
