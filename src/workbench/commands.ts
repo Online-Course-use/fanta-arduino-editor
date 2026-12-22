@@ -12,8 +12,9 @@ export const menus = [
 ] as const satisfies ReadonlyArray<readonly [MessageKey, readonly Command[]]>;
 
 export const shortcuts: Partial<Record<Command, string>> = {
-  format: "Ctrl+T",
-  new: "Ctrl+N", open: "Ctrl+O", save: "Ctrl+S", verify: "Ctrl+R", upload: "Ctrl+U",
+  // Chrome and Edge keep Ctrl+N and Ctrl+T for themselves, so a page never receives them.
+  format: "Shift+Alt+F",
+  open: "Ctrl+O", save: "Ctrl+S", verify: "Ctrl+R", upload: "Ctrl+U",
   monitor: "Ctrl+Shift+M", settings: "Ctrl+,", undo: "Ctrl+Z", redo: "Ctrl+Shift+Z",
   find: "Ctrl+F", replace: "Ctrl+H", comment: "Ctrl+/",
 };

@@ -61,7 +61,7 @@ it("重複 acquire 互斥；舊 lease 的 release 不會結束新持有者", asy
   const upload = await ports.acquire("upload");
   await monitor.release();
   await expect(ports.acquire("upload")).rejects.toMatchObject({ messageKey: "serial.portBusy" });
-  await expect(ports.acquire("monitor")).rejects.toMatchObject({ messageKey: "serial.portBusy" });
+  await expect(ports.acquire("monitor")).rejects.toMatchObject({ messageKey: "serial.uploading" });
   await upload.release();
   expect(listener.mock.calls.map(([e]) => e.type)).toEqual([
     "connected", "chosen", "lease", "monitor-paused", "released", "lease", "released", "monitor-resumed",

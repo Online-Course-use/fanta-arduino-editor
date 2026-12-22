@@ -173,6 +173,7 @@ export function createPortManager(serial: Serial | undefined, boards: readonly B
         if (!serial) throw new SerialError("serial.unsupported");
         if (ticket !== generation || !port || port !== current || port.connected === false) throw new SerialError("serial.noPort");
         if (active) {
+          if (owner === "monitor" && active.lease.owner === "upload") throw new SerialError("serial.uploading");
           if (owner !== "upload" || active.lease.owner !== "monitor") throw new SerialError("serial.portBusy");
           resume = port;
           emit("monitor-paused", port, "monitor");

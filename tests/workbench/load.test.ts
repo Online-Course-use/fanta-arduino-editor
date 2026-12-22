@@ -73,14 +73,14 @@ it("suspends workbench shortcuts while a picker dialog is open and resumes them 
   const picker = document.createElement("dialog");
   const query = vi.fn((selector: string) => selector === "dialog[open]" && picker.open ? picker : null);
   Object.assign(root, { querySelector: query });
-  const callbacks = { upload: vi.fn(), verify: vi.fn(), new: vi.fn() };
+  const callbacks = { upload: vi.fn(), verify: vi.fn(), open: vi.fn() };
   const bench = createWorkbench(root as unknown as HTMLElement, createSketchStore(), createSettings(), callbacks);
   root.append(picker as unknown as TestElement);
   try {
     const keydown = keyListeners.mock.calls.find(([event]) => event === "keydown")![1] as (e: KeyboardEvent) => void;
     for (const open of [true, false]) {
       picker.open = open;
-      for (const key of ["u", "r", "n"]) {
+      for (const key of ["u", "r", "o"]) {
         const event = Object.assign(new Event("keydown", { cancelable: true }), { key, ctrlKey: true });
         Object.defineProperty(event, "target", { value: document.body });
         keydown(event as KeyboardEvent);

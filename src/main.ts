@@ -44,7 +44,7 @@ function start(root: HTMLElement) {
     session.abort();
     live.reset();
     files.cancel();
-    build.cancel();
+    build.cancel("compile.stopped");
     void ports.releaseAll().catch(ui.report);
   }
   function visible(value: boolean) {
@@ -54,10 +54,12 @@ function start(root: HTMLElement) {
   const platform = connectPlatform(store, ui, handlers => startHost({ ...handlers,
     loadProject: (sketch, options) => handlers.loadProject(sketch ?? newSketch(), options),
   }), {
-    beforeLoad() {
+    beforeLoad(refresh) {
       live.reset();
-      build.cancel();
       files.cancel();
+      // The host reloads a watched student's sketch every few seconds. Keep the running job and its output.
+      if (refresh) { build.refresh(); return; }
+      build.cancel("compile.stopped");
       session.abort();
       if (shown) session = new AbortController();
       ui.output.clear();

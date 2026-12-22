@@ -27,14 +27,16 @@ describe("草稿模型", () => {
     expect(store.get().files).toHaveLength(1);
   });
 
-  it.each(["new", "open", "example"] as const)("%s 可還原一次，平台載入清除還原紀錄", reason => {
+  it.each(["new", "open", "example"] as const)("%s 可還原，再按一次換回新內容，平台載入清除還原紀錄", reason => {
     const store = createSketchStore();
     const original = store.get();
     store.replace(blankSketch("zz_Second"), reason);
     store.setContent("zz_Second.ino", "after");
     store.undoReplace();
     expect(store.get()).toEqual(original);
-    expect(store.canUndoReplace()).toBe(false);
+    store.undoReplace();
+    expect(store.get().files[0].content).toBe("after");
+    expect(() => store.renameFile("zz_Second.ino", "閃爍.ino")).toThrow(expect.objectContaining({ code: "INVALID_NAME" }));
     store.replace(blankSketch("zz_Third"), reason);
     store.replace(blankSketch("zz_Classwork"), "load");
     store.undoReplace();

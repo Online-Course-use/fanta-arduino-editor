@@ -151,7 +151,7 @@ export function createMonitor(ports: PortManager): MonitorSession {
       });
     } catch (error) {
       const failure = serialError(error, selected ?? undefined);
-      if (resuming && failure.messageKey === "serial.portBusy" && state === "paused" && wanted) return;
+      if (resuming && ["serial.portBusy", "serial.uploading"].includes(failure.messageKey) && state === "paused" && wanted) return;
       if (wanted && ticket === intent) {
         cancelIntent();
         notify("error", failure.messageKey);

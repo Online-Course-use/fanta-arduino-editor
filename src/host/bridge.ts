@@ -55,7 +55,8 @@ export function connectHost(handlers: HostHandlers, { parent, origin, verify, li
     if (msg.type === "LOAD_PROJECT") {
       generation++;
       loaded = false;
-      tokens.reset();
+      // A refresh of the same sketch must not break a compile that is waiting for its token.
+      if (!msg.payload.preserveView) tokens.reset();
       cancelChange();
       lastChange = -Infinity;
     }
@@ -70,6 +71,7 @@ export function connectHost(handlers: HostHandlers, { parent, origin, verify, li
           if (mine !== generation) return fail("LOAD_FAILED", "草稿載入已被取代。", requestId);
           if (verdict !== "valid") {
             readonly = true;
+            tokens.reset();
             handlers.loadProject(null, { readonly, preserveView: false });
             return fail("INVALID_TOKEN", verdict === "expired" ? "嵌入權杖已過期。" : "嵌入權杖無效。", requestId);
           }
@@ -79,6 +81,7 @@ export function connectHost(handlers: HostHandlers, { parent, origin, verify, li
             handlers.loadProject(sketch, { readonly, preserveView });
           } catch {
             readonly = true;
+            tokens.reset();
             handlers.loadProject(null, { readonly, preserveView: false });
             return fail("LOAD_FAILED", "無法載入草稿。", requestId);
           }
@@ -90,6 +93,8 @@ export function connectHost(handlers: HostHandlers, { parent, origin, verify, li
           const { requestId } = msg.payload;
           if (!loaded) return fail("SNAPSHOT_FAILED", "尚未載入草稿。", requestId);
           const project = Uint8Array.from(sketchToZip(handlers.snapshot())).buffer;
+          // The snapshot already contains this edit. Report it first so the host does not count it as newer.
+          if (trailing !== undefined) { cancelChange(); sendChange(); }
           post("SNAPSHOT_RESULT", { requestId, project_type: CLASSWORK, project, sizeBytes: project.byteLength, ok: true }, [project]);
           break;
         }
@@ -123,6 +128,7 @@ export function connectHost(handlers: HostHandlers, { parent, origin, verify, li
       if (loaded && !readonly) post("REQUEST_SAVE", {});
     },
     async compileToken() {
+      if (!loaded) await queue; // A refresh may be in progress.
       if (!loaded) throw new Error("尚未載入平台草稿。");
       return tokens.get();
     },
