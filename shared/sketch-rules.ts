@@ -4,7 +4,7 @@ export const MAX_SKETCH_BYTES = 1024 * 1024;
 export const MAX_SKETCH_FILES = 20;
 export const MAX_FILENAME_BYTES = 128;
 
-const sketchNamePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
+export const sketchNamePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
 const invalidFileCharacters = /[<>:"/\\|?*\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const invalidFileStart = /^[\s-]/u;
 const windowsDeviceName = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$)$/i;

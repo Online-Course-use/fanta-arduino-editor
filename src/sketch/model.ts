@@ -1,4 +1,4 @@
-import { validateSketch } from "../../shared/sketch-rules.js";
+import { sketchNamePattern, validateSketch } from "../../shared/sketch-rules.js";
 import type { BoardConfig } from "../../boards/index.js";
 import type { Sketch, SketchStore } from "./types.js";
 
@@ -97,6 +97,7 @@ export function createSketchStore(initial = blankSketch()): SketchStore {
       if (from === to) return;
       const main = from === current.name + ".ino";
       if (main && !to.endsWith(".ino")) throw new SketchError("MAIN_FILE", "主檔須使用 .ino 副檔名。");
+      if (main && !sketchNamePattern.test(to.slice(0, -4))) throw new SketchError("INVALID_NAME", "草稿名稱無效。");
       publish(checkSketch({
         name: main ? to.slice(0, -4) : current.name,
         files: current.files.map(f => f === target ? { ...f, path: to } : f),
@@ -118,8 +119,9 @@ export function createSketchStore(initial = blankSketch()): SketchStore {
     undoReplace() {
       writable();
       if (!previous) return;
+      // Keep the replaced work, so running the command again brings it back.
       const next = previous;
-      previous = undefined;
+      previous = current;
       publish(next);
     },
   };

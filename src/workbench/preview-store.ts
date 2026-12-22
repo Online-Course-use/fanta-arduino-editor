@@ -66,7 +66,7 @@ export function createPreviewStore(): SketchStore {
       writable();
       if (!previous) return;
       const next = previous;
-      previous = undefined;
+      previous = sketch;
       commit(next);
     },
   };

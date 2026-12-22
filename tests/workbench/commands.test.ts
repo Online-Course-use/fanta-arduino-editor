@@ -8,8 +8,8 @@ it("matches exact IDE chords, supports Command on macOS and leaves plain typing 
   expect(shortcutCommand({ ...key, ctrlKey: false, metaKey: true, key: "r" })).toBe("verify");
   expect(shortcutCommand({ ...key, key: "M", shiftKey: true })).toBe("monitor");
   expect(shortcutCommand({ ...key, key: "/" })).toBe("comment");
-  expect(shortcutCommand({ ...key, key: "t" })).toBe("format");
-  expect(shortcutCommand({ ...key, key: "t", metaKey: true, ctrlKey: false })).toBe("format");
+  // The browser keeps these two; the menu must not promise them.
+  for (const reserved of ["t", "n"]) expect(shortcutCommand({ ...key, key: reserved })).toBeUndefined();
   expect(shortcutCommand({ ...key, key: "F", ctrlKey: false, shiftKey: true, altKey: true })).toBe("format");
   expect(shortcutCommand({ ...key, key: "Ï", code: "KeyF", ctrlKey: false, shiftKey: true, altKey: true })).toBe("format");
   expect(shortcutCommand({ ...key, key: "F", shiftKey: true, altKey: true })).toBeUndefined();

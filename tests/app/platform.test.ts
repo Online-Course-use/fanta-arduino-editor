@@ -20,6 +20,7 @@ it("loads host snapshots without echoing PROJECT_CHANGED, routes visibility, SAV
   const next = blankSketch("Blink");
   host.loadProject(next, { preserveView: true, readonly: false });
   expect(ui.load).toHaveBeenLastCalledWith(next, { preserveView: true });
+  expect(events.beforeLoad.mock.calls).toEqual([[false], [true]]);
   expect(host.snapshot()).toEqual(next);
   expect(bridge.notifyChanged).not.toHaveBeenCalled();
   store.addFile("pins.h");

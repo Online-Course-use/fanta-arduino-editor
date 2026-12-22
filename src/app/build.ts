@@ -46,11 +46,13 @@ export function createBuildActions(services: BuildServices) {
   let cache: { revision: number; warnings: CompileWarnings; boardId: string; result: CompileSuccess } | undefined;
   let choosingPort = false;
   let writing = false;
+  let refreshed = false;
 
   function diagnostics(result: CompileResponse) {
     const entries = result.status === "success" ? result.warnings : result.errors;
     const files = store.get().files;
-    for (const file of files) ui.setMarkers(file.path, entries.filter(d => d.file === file.path));
+    // After a refresh the line numbers may no longer match the visible text.
+    if (!refreshed) for (const file of files) ui.setMarkers(file.path, entries.filter(d => d.file === file.path));
     for (const diag of entries) {
       const jump = files.some(f => f.path === diag.file) ? () => ui.revealLine(diag.file, diag.line) : undefined;
       const kind = diag.severity === "note" ? "info" : diag.severity;
@@ -65,6 +67,7 @@ export function createBuildActions(services: BuildServices) {
     const job = new AbortController();
     const cancelJob = () => job.abort();
     active = job;
+    refreshed = false;
     const revision = store.revision();
     const warnings = services.warnings();
     const sketch = store.get();
@@ -75,7 +78,7 @@ export function createBuildActions(services: BuildServices) {
     }
     function check() {
       job.signal.throwIfAborted();
-      if (store.revision() !== revision || services.warnings() !== warnings || services.board().id !== board.id) {
+      if ((!refreshed && store.revision() !== revision) || services.warnings() !== warnings || services.board().id !== board.id) {
         throw new Error(t("compile.changed"));
       }
     }
@@ -169,7 +172,14 @@ export function createBuildActions(services: BuildServices) {
   }
   return {
     verify: () => run("verify"), upload: () => run("upload"), export: () => run("export"),
-    cancel() { active?.abort("context changed"); },
+    cancel(reason: "compile.stopped") { active?.abort(new Error(t(reason))); },
+    /** The host replaced the sketch with a newer copy; the running job finishes with the one it started from. */
+    refresh() {
+      cache = undefined;
+      if (!active || refreshed) return;
+      refreshed = true;
+      output.append(t("compile.refreshed"), "info");
+    },
     changed() {
       cache = undefined;
       if (active && !writing && !choosingPort) active.abort(new Error(t("compile.changed")));

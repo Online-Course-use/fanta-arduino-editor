@@ -2,7 +2,7 @@ import type { PortLease } from "./port-manager.js";
 import type { SerialPort } from "./types.js";
 
 export type SerialErrorKey = "serial.unsupported" | "serial.noPort" | "serial.permissionDenied" |
-  "serial.portBusy" | "serial.disconnected" | "serial.monitorStopped" | "serial.ioError" | "serial.invalidBaud";
+  "serial.portBusy" | "serial.uploading" | "serial.disconnected" | "serial.monitorStopped" | "serial.ioError" | "serial.invalidBaud";
 
 export class SerialError extends Error {
   constructor(readonly messageKey: SerialErrorKey) {

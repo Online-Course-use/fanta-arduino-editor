@@ -182,6 +182,36 @@ it("suppresses stale results after a change and ignores overlapping requests", a
   expect(s.ui.output.setSizes).not.toHaveBeenCalled();
   expect(s.ui.setBusy).toHaveBeenLastCalledWith(false);
 });
+it("finishes a job on the version it started from when the host refreshes the sketch", async () => {
+  const { services: s, build } = setup();
+  const files = s.store.get().files;
+  let finish!: (value: CompileResponse) => void;
+  s.compile.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const pending = build.upload();
+  await vi.waitFor(() => expect(s.compile).toHaveBeenCalledOnce());
+  for (const content of ["// newer", "// newest"]) {
+    build.refresh();
+    s.store.replace({ name: "Blink", files: [{ path: "Blink.ino", content }] }, "load");
+  }
+  s.ui.setMarkers.mockClear();
+  finish(success);
+  await pending;
+  expect(s.compile.mock.calls[0][0].files).toEqual(files);
+  expect(s.uploader.upload).toHaveBeenCalledOnce();
+  expect(s.ui.setMarkers).not.toHaveBeenCalled();
+  expect(s.ui.output.append.mock.calls.filter(([text]) => text.includes("按下當時的版本"))).toHaveLength(1);
+  // The finished artifact belongs to the older text and must not be reused.
+  await build.upload();
+  expect(s.compile).toHaveBeenCalledTimes(2);
+});
+it("says why a job stopped when the view switches to another sketch", async () => {
+  const { services: s, build } = setup();
+  s.compile.mockImplementationOnce(() => new Promise(() => {}));
+  const pending = build.verify();
+  build.cancel("compile.stopped");
+  await pending;
+  expect(s.ui.output.append).toHaveBeenLastCalledWith(expect.stringContaining("畫面已切換"), "warning");
+});
 it("cancels verification and never uploads after a disconnect or lease mismatch", async () => {
   const { services: s, build, lease } = setup();
   let reply!: (result: CompileResponse) => void;

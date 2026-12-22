@@ -6,11 +6,11 @@ import type { createWorkbench } from "../workbench/index.js";
 export function connectPlatform(store: SketchStore,
   ui: Pick<ReturnType<typeof createWorkbench>, "setReadonly" | "load" | "setSaveState" | "notice">,
   start: (handlers: HostHandlers) => HostBridge,
-  events: { beforeLoad(): void; changed(): void; visible(value: boolean): void; download(): void }) {
+  events: { beforeLoad(refresh: boolean): void; changed(): void; visible(value: boolean): void; download(): void }) {
   let loading = false;
   const bridge = start({
     loadProject(sketch, options) {
-      events.beforeLoad();
+      events.beforeLoad(options.preserveView);
       loading = true;
       try {
         ui.load(sketch ?? blankSketch(), { preserveView: options.preserveView });

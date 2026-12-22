@@ -139,6 +139,33 @@ describe("編輯器與父頁協定", () => {
     expect(posts("PROJECT_CHANGED")).toHaveLength(3);
   });
 
+  it("快照先送出還沒通知的變更；重新整理同一份草稿不中斷等待中的編譯權杖", async () => {
+    vi.useFakeTimers();
+    const { send, bridge, parent, posts } = setup();
+    send("LOAD_PROJECT", input("start"));
+    await flush();
+    bridge.notifyChanged();
+    bridge.notifyChanged();
+    send("REQUEST_SNAPSHOT", { requestId: "snap", project_type: "classwork", reason: "manual" });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(parent.postMessage.mock.calls.map(([m]) => m.type).slice(-3)).toEqual(["PROJECT_CHANGED", "PROJECT_CHANGED", "SNAPSHOT_RESULT"]);
+
+    const waiting = bridge.compileToken();
+    send("LOAD_PROJECT", input("refresh"));
+    const during = bridge.compileToken();
+    await flush();
+    send("COMPILE_TOKEN", { requestId: posts("REQUEST_COMPILE_TOKEN").at(-1).requestId, ok: true, expiresAt: Date.now() + 120_000, token: "A" });
+    expect((await waiting).token).toBe("A");
+    expect((await during).token).toBe("A");
+    const dropped = expect(bridge.compileToken().then(() => { throw new Error("cached"); })).rejects.toThrow("cached");
+    await dropped;
+    send("LOAD_PROJECT", { ...input("other"), preserveView: false });
+    await flush();
+    const next = expect(bridge.compileToken()).rejects.toThrow("重新載入");
+    send("LOAD_PROJECT", { ...input("third"), preserveView: false });
+    await next;
+  });
+
   it("編譯權杖共用請求、60 秒更新、401 強制刷新與錯誤回應", async () => {
     vi.useFakeTimers();
     const { send, bridge, posts } = setup();
