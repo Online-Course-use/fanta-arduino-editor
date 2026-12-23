@@ -83,7 +83,7 @@ for header in FantaPrivateFixture FantaOfflineFixture; do
   grep -Fq "$header.h: $reason" "$scratch/negative.log"
 done
 
-for board in uno leonardo; do
+for board in uno nano leonardo; do
   out="$scratch/out/$board/Blink"
   if ! arduino-cli compile --fqbn "arduino:avr:$board" --warnings default --verbose \
     --output-dir "$out" /usr/local/share/arduino-avr/Blink > "$scratch/$board-blink.log" 2>&1; then
@@ -213,9 +213,9 @@ compile_library() {
     example "$header"
   } > "$src/$sketch.ino"
 
-  for board in uno leonardo; do
+  for board in uno nano leonardo; do
     case "$board:$header" in
-      uno:Keyboard.h|uno:Mouse.h) expect_rejection=true ;;
+      uno:Keyboard.h|uno:Mouse.h|nano:Keyboard.h|nano:Mouse.h) expect_rejection=true ;;
       *) expect_rejection=false ;;
     esac
     out="$scratch/out/$board/$sketch"

@@ -30,7 +30,7 @@ function keysUnder(source: string, key: string): string[] {
 
 describe("Arduino AVR image", () => {
   it("ships a restricted compiler launcher and checks its effective permissions", () => {
-    expect(dockerfile).toContain('org.opencontainers.image.version="1.1.0"');
+    expect(dockerfile).toContain('org.opencontainers.image.version="1.1.1"');
     expect(dockerfile).toContain("chown root:root /etc; chmod 0755 /etc");
     expect(dockerfile).toContain("chmod 0400 /etc/fanta-image-check/FantaPrivateFixture.h");
     expect(dockerfile).toContain("chmod 0444 /etc/fanta-image-check/FantaPublicFixture.h");
@@ -78,6 +78,7 @@ describe("Arduino AVR image", () => {
     expect(smoke).toContain("example \"$header\"");
     expect(smoke).toContain('! -s "$out/$sketch.ino.hex"');
     expect(smoke).toContain('grep -Eq "error:.*$library');
+    expect(smoke).toContain("uno:Keyboard.h|uno:Mouse.h|nano:Keyboard.h|nano:Mouse.h) expect_rejection=true");
     expect(smoke).toContain('cat "$failures" >&2');
   });
 
@@ -95,11 +96,15 @@ describe("Arduino AVR image", () => {
     expect(dockerfile).toContain("lib update-index");
     expect(dockerfile + smoke).not.toContain("--build-path");
     for (const source of [dockerfile, smoke]) {
-      expect(source).toContain("for board in uno leonardo");
       expect(source).toContain('--fqbn "arduino:avr:$board"');
     }
+    expect(dockerfile).toContain("for board in uno nano leonardo");
+    // smoke.sh has two independent loops: the top-level Blink one and the library matrix.
+    expect(smoke).toMatch(/^for board in uno nano leonardo; do$/m);
+    const compileLibrary = /^compile_library\(\) \{\n([\s\S]*?)^\}/m.exec(smoke)?.[1];
+    expect(compileLibrary).toMatch(/^ {2}for board in uno nano leonardo; do$/m);
     expect(dockerfile).toContain('--output-dir "/work/out/$board" /work/src/Blink');
-    expect(dockerfile).toContain('| wc -l)" -eq 2');
+    expect(dockerfile).toContain('| wc -l)" -eq 3');
     expect(dockerfile).toMatch(/rm -rf -- [^\n]*\/work\/cache\/sketches/);
     for (const source of [dockerfile, smoke]) expect(source).toContain("find /work/cache/cores -type f -name core.a");
     expect(smoke).toContain("--warnings all --verbose");

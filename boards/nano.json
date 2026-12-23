@@ -1,0 +1,19 @@
+{
+  "id": "nano",
+  "name": "Arduino Nano",
+  "platform": "arduino:avr",
+  "fqbn": "arduino:avr:nano",
+  "chip": "atmega328p",
+  "image": "arduino-avr",
+  "uploader": "stk500v1",
+  "uploadOptions": {
+    "baud": 115200,
+    "fallbackBauds": [57600],
+    "pageSize": 128,
+    "maxBytes": 30720,
+    "signature": "1e950f"
+  },
+  "usb": [],
+  "monitorBaud": 9600,
+  "verified": false
+}

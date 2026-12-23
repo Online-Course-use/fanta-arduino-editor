@@ -7,6 +7,12 @@ import { createCompileRateLimiter } from "../../compiler/rate-limit.js";
 import endpoint from "../../api/compile.js";
 import { input, output } from "../compiler/fixtures.js";
 
+// Keeps the unverified board check independent of when the Nano is released.
+vi.mock("../../boards/nano.json", async original => {
+  const { default: data } = await original<{ default: object }>();
+  return { default: { ...data, verified: false } };
+});
+
 const origin = "https://editor.example.invalid";
 const url = origin + "/api/compile";
 const validBody = { boardId: "uno-r3", boardOptions: {}, warnings: "default", sketch: "Blink", files: input.files };
@@ -233,11 +239,12 @@ describe("compile endpoint", () => {
     expect(limit).not.toHaveBeenCalled();
   });
 
-  it("rejects an unknown board ID", async () => {
-    const { handle } = setup();
-    const response = await handle(request(JSON.stringify({ ...validBody, boardId: "constructor" })));
+  it.each(["constructor", "nano"])("rejects unknown or unverified board ID %s without compiling", async boardId => {
+    const { handle, run } = setup();
+    const response = await handle(request(JSON.stringify({ ...validBody, boardId })));
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ code: "UNKNOWN_BOARD" });
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("checks declared size and counts actual stream bytes before parsing", async () => {

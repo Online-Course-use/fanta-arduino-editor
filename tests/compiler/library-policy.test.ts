@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { getBoard } from "../../boards/index.js";
-import { readAvailableLibraries } from "../../compiler/library-policy.js";
+import { checkLibraryBoard, readAvailableLibraries } from "../../compiler/library-policy.js";
 import catalog from "../../src/libraries/catalog.json" with { type: "json" };
 import { findLibrary } from "../../src/libraries/index.js";
 import { readProfile } from "../../src/sketch/library-profile.js";
 
 const uno = getBoard("uno-r3")!;
 const leonardo = getBoard("leonardo")!;
+const nano = getBoard("nano")!;
 
 it("admits precisely the image manifest pins from the build-time catalog", () => {
   const source = readFileSync(new URL("../../compiler/image/libraries.txt", import.meta.url), "utf8");
@@ -27,6 +28,16 @@ it("identifies the two Leonardo-only libraries in the catalog", () => {
   ]);
   for (const name of ["Keyboard", "Mouse"]) expect(findLibrary(name)?.description["zh-TW"]).toContain("只支援 Leonardo");
   expect(findLibrary("Servo")?.boards).toBeUndefined();
+});
+
+it("refuses only the Leonardo libraries on Nano", () => {
+  for (const { name, version, boards } of catalog) {
+    const read = () => readAvailableLibraries(`libraries:\n  - ${name} (${version})`, null, nano);
+    if (boards) expect(read, name).toThrow(expect.objectContaining({ code: "LIBRARY_NOT_AVAILABLE" }));
+    else expect(read(), name).toEqual([{ name, version }]);
+  }
+  expect(() => checkLibraryBoard("Keyboard", nano, null)).toThrow("Keyboard 只支援 Leonardo");
+  expect(() => checkLibraryBoard("Mouse", nano, "en")).toThrow("Mouse supports only Leonardo");
 });
 
 it("accepts the manager's generated DHT profile and dependency, and needs no pins for core libraries", () => {

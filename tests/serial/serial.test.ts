@@ -81,6 +81,65 @@ describe("Web Serial", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each(["FramingError", "ParityError", "BreakError", "BufferOverrunError"])(
+    "keeps receiving on the replacement stream after %s and closes cleanly", async name => {
+      const port = new TestPort();
+      const link = new SerialLink(port);
+      await link.open(115200);
+      const first = port.readable!;
+      const read = link.read(2, 1000);
+      for (const byte of [7, 8]) {
+        port.failRead(name);
+        await vi.waitFor(() => expect(port.readable!.locked).toBe(true));
+        port.receive(byte);
+      }
+      expect(await read).toEqual(Uint8Array.of(7, 8));
+      expect(first.locked).toBe(false);
+      expect(await link.close()).toBe(true);
+      expect(port.readable).toBeNull();
+      expect(port.closeCount).toBe(1);
+    });
+
+  it.each(["NetworkError", "UnknownError"])("stops at once after %s", async name => {
+    const port = new TestPort();
+    const link = new SerialLink(port);
+    await link.open(115200);
+    const read = expect(link.read(1, 60_000)).rejects.toMatchObject({ code: "UPLOAD_INTERRUPTED" });
+    port.failRead(name);
+    await read;
+    expect(await link.close()).toBe(true);
+  });
+
+  it.each(["interrupted", "unplugged", "closing", "no replacement"])(
+    "does not take a new stream after a recoverable error when %s", async reason => {
+      const port = new TestPort();
+      const link = new SerialLink(port);
+      await link.open(115200);
+      const read = expect(link.read(1, 60_000)).rejects.toMatchObject({ code: "UPLOAD_INTERRUPTED" });
+      let closing: Promise<boolean> | undefined;
+      if (reason === "no replacement") port.controller!.error(new DOMException("", "FramingError"));
+      else {
+        port.failRead("FramingError");
+        if (reason === "interrupted") link.interrupt();
+        if (reason === "unplugged") port.connected = false;
+        if (reason === "closing") closing = link.close();
+      }
+      const replacement = port.readable!;
+      const getReader = vi.spyOn(replacement, "getReader");
+      await read;
+      expect(getReader).not.toHaveBeenCalled();
+      expect(await (closing ?? link.close())).toBe(true);
+      expect(port.readable).toBeNull();
+    });
+
+  it("reports a port that could not be closed", async () => {
+    const port = new TestPort();
+    const link = new SerialLink(port);
+    await link.open(115200);
+    vi.spyOn(port, "close").mockRejectedValue(new Error("stuck"));
+    expect(await link.close()).toBe(false);
+  });
+
   it("distinguishes an absent port and does not close a port held by another owner", async () => {
     const missing = new TestPort();
     missing.disconnect();

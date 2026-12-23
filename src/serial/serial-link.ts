@@ -8,6 +8,9 @@ export class SerialReadTimeout extends Error {
   }
 }
 
+// After these errors Web Serial replaces port.readable and the port stays usable.
+const RECOVERABLE_READ_ERRORS = ["FramingError", "ParityError", "BreakError", "BufferOverrunError"];
+
 interface PendingRead {
   count: number;
   resolve: (bytes: Uint8Array) => void;
@@ -23,7 +26,7 @@ export class SerialLink {
   private reader?: ReadableStreamDefaultReader<Uint8Array>;
   private writer?: WritableStreamDefaultWriter<Uint8Array>;
   private opened = false;
-  private closing?: Promise<void>;
+  private closing?: Promise<boolean>;
 
   constructor(private readonly port: SerialPort) {}
 
@@ -47,9 +50,8 @@ export class SerialLink {
     if (!port.readable || !port.writable || disconnected()) {
       throw new UploadError("UPLOAD_INTERRUPTED");
     }
-    this.reader = port.readable.getReader();
     this.writer = port.writable.getWriter();
-    void this.pump(this.reader);
+    void this.pump(port.readable);
   }
 
   async resetUno(): Promise<void> {
@@ -94,7 +96,8 @@ export class SerialLink {
     });
   }
 
-  close(): Promise<void> {
+  /** Never rejects. Resolves to false if the port could not be closed. */
+  close(): Promise<boolean> {
     this.closing ??= this.release();
     return this.closing;
   }
@@ -107,18 +110,33 @@ export class SerialLink {
     this.stop();
   };
 
-  private async pump(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  private async pump(first: ReadableStream<Uint8Array>): Promise<void> {
     try {
-      while (!this.stopped.signal.aborted) {
+      let stream: ReadableStream<Uint8Array> | null = first;
+      while (stream && !this.stopped.signal.aborted) stream = await this.receive(stream);
+    } finally {
+      this.stop();
+    }
+  }
+
+  // Reads until the stream ends. Returns its replacement if the port can keep receiving.
+  private async receive(stream: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array> | null> {
+    const reader = this.reader = stream.getReader();
+    try {
+      while (true) {
         const { done, value } = await reader.read();
-        if (done || this.stopped.signal.aborted) break;
+        if (done || this.stopped.signal.aborted) return null;
         for (const byte of value) this.buffer.push(byte);
         this.flushReads();
       }
-    } catch {
+    } catch (error) {
       // The stream can fail before the browser dispatches a disconnect event.
-    } finally {
-      this.stop();
+      if (!(error instanceof DOMException) || !RECOVERABLE_READ_ERRORS.includes(error.name) ||
+        this.stopped.signal.aborted || this.port.connected === false) return null;
+      const next = this.port.readable; // Still the locked, failed stream if there is no replacement.
+      if (!next || next.locked) return null;
+      reader.releaseLock();
+      return next;
     }
   }
 
@@ -160,13 +178,14 @@ export class SerialLink {
     }
   }
 
-  private async release(): Promise<void> {
+  private async release(): Promise<boolean> {
     const interrupted = this.stopped.signal.aborted;
     this.stop();
     this.port.removeEventListener("disconnect", this.onDisconnect);
     await Promise.allSettled([this.reader?.cancel(), interrupted ? this.writer?.abort() : undefined]);
     this.reader?.releaseLock();
     this.writer?.releaseLock();
-    if (this.opened) await this.port.close().catch(() => {});
+    if (!this.opened) return true;
+    return this.port.close().then(() => true, () => false);
   }
 }
