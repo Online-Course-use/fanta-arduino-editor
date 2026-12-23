@@ -107,7 +107,7 @@ function start(root: HTMLElement) {
       const current = currentBoard();
       const id = await chooseInDialog(root, "cmd.selectBoard", "serial.selectBoard", session.signal,
         [current, ...boards.filter(board => board.id !== current.id)]);
-      if (id) selectBoard(id);
+      if (id) selection.choose(id);
     } });
   const offLocale = onLocaleChange(selection.refresh);
   if (allowed() && ports.supported()) void ports.restore().catch(ui.report);

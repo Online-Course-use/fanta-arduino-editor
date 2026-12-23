@@ -6,6 +6,7 @@ export class TestPort extends EventTarget implements SerialPort {
   writable: WritableStream<Uint8Array> | null = null;
   controller?: ReadableStreamDefaultController<Uint8Array>;
   openCount = 0;
+  baudRates: number[] = [];
   closeCount = 0;
   signals: { dataTerminalReady: boolean; requestToSend: boolean }[] = [];
 
@@ -19,10 +20,11 @@ export class TestPort extends EventTarget implements SerialPort {
     return { usbVendorId: this.usbVendorId, usbProductId: this.usbProductId };
   }
 
-  async open() {
+  async open({ baudRate } = { baudRate: 9600 }) {
     if (this.readable) throw new DOMException("Busy", "InvalidStateError");
     this.openCount++;
-    this.readable = new ReadableStream({ start: controller => { this.controller = controller; } });
+    this.baudRates.push(baudRate);
+    this.readable = this.createReadable();
     this.writable = new WritableStream({ write: this.onWrite });
   }
 
@@ -35,6 +37,17 @@ export class TestPort extends EventTarget implements SerialPort {
     if (this.readable?.locked || this.writable?.locked) throw new Error("Serial streams are still locked");
     this.readable = null;
     this.writable = null;
+  }
+
+  private createReadable() {
+    return new ReadableStream<Uint8Array>({ start: controller => { this.controller = controller; } });
+  }
+
+  /** Fails the current stream. As in Web Serial, a non-fatal error is followed by a new readable stream. */
+  failRead(name: string) {
+    this.controller?.error(new DOMException("", name));
+    const fatal = !["FramingError", "ParityError", "BreakError", "BufferOverrunError"].includes(name);
+    this.readable = fatal ? null : this.createReadable();
   }
 
   receive(...bytes: number[]) {

@@ -4,7 +4,9 @@
 
 ## 相容性
 
-**1.1.0 待發布，尚未上線，現行上線版本仍是 1.0.3。** 預裝函式庫新增 Adafruit BusIO 1.17.4、Adafruit GFX Library 2.0.1、MCUFRIEND_kbv 3.0.0-Release，Uno R3 與 Leonardo 都已用 arduino-cli 實編通過。順序：先發布並核准 1.1.0 映像、把 `SANDBOX_IMAGE` 切到新映像，再部署含新清單的編輯器；順序相反時，學生安裝這三個套件後會因舊映像缺少標頭而編譯失敗。
+**1.1.1 待發布。** Blink 預熱與離線編譯矩陣納入 Arduino Nano（`arduino:avr:nano`），Nano 與 Uno 一樣不支援 Keyboard、Mouse。預裝函式庫沿用 1.1.0 的清單。沒有 1.1.1 時 Nano 仍可編譯，只是核心未預熱，首次較慢。Nano 尚未[實板測試](nano-實板測試.md)，目前不開放給學生。
+
+**1.1.0** 預裝函式庫新增 Adafruit BusIO 1.17.4、Adafruit GFX Library 2.0.1、MCUFRIEND_kbv 3.0.0-Release，Uno R3 與 Leonardo 都已用 arduino-cli 實編通過。順序：先發布並核准 1.1.0 映像、把 `SANDBOX_IMAGE` 切到新映像，再部署含新清單的編輯器；順序相反時，學生安裝這三個套件後會因舊映像缺少標頭而編譯失敗。
 
 **1.0.3 已於 2026-12-14 上線。** 同一映像支援 Uno R3 與 Leonardo，建置時用兩塊板子的 FQBN 各編一次 Blink，保留各自的 `core.a`。新增 Keyboard 1.0.7 與 Mouse 1.0.1，兩者只支援 Leonardo。映像維持 1.0.2 的啟動介面、編譯身分與目錄，沿用現行 Sandbox runner。[Arduino AVR 1.8.8 板子資料](https://github.com/arduino/ArduinoCore-avr/blob/1.8.8/boards.txt) · [Keyboard](https://github.com/arduino-libraries/Keyboard/releases/tag/1.0.7) · [Mouse](https://github.com/arduino-libraries/Mouse/releases/tag/1.0.1)
 
@@ -37,7 +39,7 @@ SDK 4.0.0 的 `Session.runCommand` 接受布林值 `sudo`，預設為 false，�
 1. 更新 Dockerfile 的基底 digest、Arduino CLI 版本與 Linux 64-bit SHA-256、AVR 核心版本，或更新 libraries.txt 的預裝函式庫版本。檢查函式庫範例仍能編譯。函式庫索引隨映像檔一併更新。 [Arduino CLI 發布檔](https://github.com/arduino/arduino-cli/releases/tag/v1.5.1) · [Arduino AVR 核心](https://github.com/arduino/ArduinoCore-avr/releases)
 2. 選用新的 X.Y.Z 版號。執行介面或目錄的破壞性變更升 X，工具鏈、核心或預裝函式庫版本的變更升 Y，索引與修補更新升 Z。每個發布標籤只對應一份映像。M4 的編譯指紋要納入完整映像參照中的版號或 digest，升版後會產生新的指紋。
 3. 設定儲存庫的 GitHub Actions Variables `VERCEL_TEAM_SLUG`、`VERCEL_TEAM_ID`，並建立名為 `image-publish` 的 GitHub Environment。在該環境設定 Required reviewers、啟用 Prevent self-review，並將可部署分支限定為 `main`。VCR 的 GitHub OIDC 政策須信任該儲存庫的發布環境。登入使用團隊 ID，映像名稱使用團隊 slug。 [VCR 登入 Action 的參數](https://github.com/vercel/vcr-action/tree/v1/login)
-4. 在 Actions 選擇 `main`，手動執行 **Publish Arduino AVR image** 並輸入新版本。build 工作核對 Docker 測試映像與 zstd OCI 映像的根檔案系統，在無網路容器內確認兩塊板子的 Blink 都產生 HEX 並命中核心快取。逐一編譯預裝函式庫的最小草稿，Keyboard 與 Mouse 必須在 Leonardo 成功、在 Uno 出現對應的編譯錯誤。其餘預裝函式庫須在兩板均成功。失敗項目會按板子列出並停止發布。環境核准後，publish 工作依 artifact ID 取得同一次建置的 OCI，核對 manifest digest，再以 OIDC 登入並發布。 [Docker 多重匯出](https://docs.docker.com/build/exporters/) · [Skopeo digest 選項](https://github.com/containers/skopeo/blob/v1.13.3/docs/skopeo-copy.1.md) · [上傳 Action](https://github.com/actions/upload-artifact/releases/tag/v4.6.2) · [下載 Action](https://github.com/actions/download-artifact/releases/tag/v4.3.0)
+4. 在 Actions 選擇 `main`，手動執行 **Publish Arduino AVR image** 並輸入新版本。build 工作核對 Docker 測試映像與 zstd OCI 映像的根檔案系統，在無網路容器內確認 Uno、Nano、Leonardo 三塊板子的 Blink 都產生 HEX 並命中核心快取。逐一編譯預裝函式庫的最小草稿，Keyboard 與 Mouse 必須在 Leonardo 成功、在 Uno 與 Nano 出現對應的編譯錯誤。其餘預裝函式庫須在三板均成功。失敗項目會按板子列出並停止發布。環境核准後，publish 工作依 artifact ID 取得同一次建置的 OCI，核對 manifest digest，再以 OIDC 登入並發布。 [Docker 多重匯出](https://docs.docker.com/build/exporters/) · [Skopeo digest 選項](https://github.com/containers/skopeo/blob/v1.13.3/docs/skopeo-copy.1.md) · [上傳 Action](https://github.com/actions/upload-artifact/releases/tag/v4.6.2) · [下載 Action](https://github.com/actions/download-artifact/releases/tag/v4.3.0)
 5. 從工作流程摘要取得完整的映像標籤與 digest，供 SANDBOX_IMAGE 設定及升版紀錄使用。發布路徑格式為 vcr.vercel.com/<team-slug>/fanta-arduino-editor/arduino-avr:<版本>。發布工作序列化，同 tag 已存在或無法確認其不存在時停止。請用這個工作流程管理發布標籤，避免其他寫入途徑與同一 tag 的檢查競速。
 
 ## 確認映像檔大小

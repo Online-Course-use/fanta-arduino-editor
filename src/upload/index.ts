@@ -52,27 +52,52 @@ function parseArtifact(files: readonly CompileArtifact[], maxBytes: number): Uin
   return parseIntelHex(hex, maxBytes);
 }
 
+// "silent" and "stuck" both mean that no bootloader answered at this baud rate; "stuck" also left the port open.
+async function tryStk500v1(port: SerialPort, baud: number, signal: AbortSignal, image: Uint8Array,
+  options: BoardConfig["uploadOptions"], onProgress: Progress): Promise<"uploaded" | "silent" | "stuck"> {
+  const link = new SerialLink(port);
+  const interrupt = () => link.interrupt();
+  let answered = true;
+  let closed = false;
+  signal.addEventListener("abort", interrupt, { once: true });
+  try {
+    signal.throwIfAborted();
+    await link.open(baud);
+    await link.resetUno();
+    try {
+      await sync(link);
+    } catch (error) {
+      if (!(error instanceof UploadError) || error.code !== "BOARD_NOT_FOUND") throw error;
+      answered = false;
+    }
+    if (answered) await writeAndVerify(link, image, options, onProgress);
+  } catch (error) {
+    if (error instanceof UploadError) throw error;
+    throw new UploadError("UPLOAD_INTERRUPTED");
+  } finally {
+    signal.removeEventListener("abort", interrupt);
+    closed = await link.close();
+  }
+  if (answered) return "uploaded";
+  return closed ? "silent" : "stuck";
+}
+
 const stk500v1: Uploader = {
   async upload(target, board, files, onProgress, context) {
     const image = parseArtifact(files, board.uploadOptions.maxBytes);
     await usePort(target, "upload", async (port, reservation) => {
       const signal = context?.signal ? AbortSignal.any([reservation, context.signal]) : reservation;
-      const link = new SerialLink(port);
-      const interrupt = () => link.interrupt();
-      signal.addEventListener("abort", interrupt, { once: true });
-      try {
-        signal.throwIfAborted();
-        await link.open(board.uploadOptions.baud);
-        await link.resetUno();
-        await sync(link);
-        await writeAndVerify(link, image, board.uploadOptions, onProgress);
-      } catch (error) {
-        if (error instanceof UploadError) throw error;
-        throw new UploadError("UPLOAD_INTERRUPTED");
-      } finally {
-        signal.removeEventListener("abort", interrupt);
-        await link.close();
+      const { baud, fallbackBauds = [] } = board.uploadOptions;
+      const bauds = [baud, ...fallbackBauds];
+      for (const [index, rate] of bauds.entries()) {
+        const result = await tryStk500v1(port, rate, signal, image, board.uploadOptions, onProgress);
+        if (result === "uploaded") return;
+        // The board or the user may have gone while the port was closing.
+        if (signal.aborted || port.connected === false) throw new UploadError("UPLOAD_INTERRUPTED");
+        // Reopening a port that is still open would wrongly blame another program.
+        if (result === "stuck" && index < bauds.length - 1) throw new UploadError("UPLOAD_INTERRUPTED");
       }
+      throw new UploadError("BOARD_NOT_FOUND");
     });
   },
 };
